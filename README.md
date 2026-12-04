@@ -1,5 +1,7 @@
 # SigmaIMDb — Catálogo de Películas y Series IMDb
 
+**Demo en vivo:** https://sigma-imdb.vercel.app
+
 Aplicación web en **Next.js (App Router) + TypeScript + Tailwind CSS** con el diseño oscuro cinematográfico de SigmaPlay y acento **dorado IMDb (`#f5c518`)**, enfocada exclusivamente en explorar el catálogo de películas, series y anime con fichas de IMDb y tráilers oficiales de YouTube.
 
 ## Funcionalidades
