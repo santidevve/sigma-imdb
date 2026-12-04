@@ -1,0 +1,133 @@
+export type MediaType = "movie" | "tv";
+export type LanguageCode = "es" | "en";
+export type NavTab = "home" | "movie" | "tv" | "watchlist";
+
+export type SortOption =
+  | "popularity.desc"
+  | "vote_average.desc"
+  | "primary_release_date.desc"
+  | "primary_release_date.asc"
+  | "title.asc";
+
+export interface Genre {
+  id: number;
+  name: string;
+}
+
+export interface StreamingProvider {
+  id: number;
+  name: string;
+  shortName: string;
+  accent: string;
+  bg: string;
+  logoUrl?: string;
+}
+
+export interface CatalogItem {
+  id: number;
+  mediaType: MediaType;
+  title: string;
+  originalTitle?: string;
+  overview: string;
+  posterUrl: string;
+  backdropUrl: string;
+  releaseDate: string;
+  releaseYear: string;
+  rating: number;
+  voteCount: number;
+  genreIds: number[];
+  originalLanguage: string;
+  runtime?: number;
+  adult?: boolean;
+  isKidFriendly?: boolean;
+  imdbId?: string | null;
+  providerIds?: number[];
+  popularity?: number;
+}
+
+export interface CastMember {
+  id: number;
+  name: string;
+  character: string;
+  profileUrl: string | null;
+}
+
+export interface WatchProviderOption {
+  id: number;
+  name: string;
+  logoUrl?: string;
+}
+
+export interface VideoItem {
+  id: string;
+  key: string;
+  name: string;
+  type: string;
+  official: boolean;
+  language: string;
+}
+
+export interface TitleDetail extends CatalogItem {
+  tagline: string;
+  status: string;
+  genres: Genre[];
+  cast: CastMember[];
+  director?: string;
+  seasons?: number;
+  episodes?: number;
+  trailerKey: string | null;
+  videos: VideoItem[];
+  imdbId: string | null;
+  imdbUrl: string | null;
+  imdbRating: string | null;
+  imdbVotes: string | null;
+  rated: string | null;
+  awards: string | null;
+  watchProviders: WatchProviderOption[];
+  recommendations: CatalogItem[];
+  similar: CatalogItem[];
+  isDemo: boolean;
+}
+
+export interface CatalogRowData {
+  id: string;
+  titleKey: string;
+  items: CatalogItem[];
+}
+
+export interface HomeCatalogResponse {
+  isDemo: boolean;
+  hero: CatalogItem[];
+  providers: StreamingProvider[];
+  rows: CatalogRowData[];
+}
+
+export interface DiscoverFilters {
+  type: MediaType;
+  lang: LanguageCode;
+  kids: boolean;
+  query?: string;
+  sortBy?: SortOption;
+  genre?: number | null;
+  decade?: string | null;
+  year?: number | null;
+  minRating?: number | null;
+  originalLanguage?: string | null;
+  maxRuntime?: number | null;
+  providerId?: number | null;
+  page?: number;
+}
+
+export interface DiscoverResponse {
+  isDemo: boolean;
+  page: number;
+  totalPages: number;
+  totalResults: number;
+  results: CatalogItem[];
+}
+
+export interface SearchResponse {
+  isDemo: boolean;
+  query: string;
+  results: CatalogItem[];
+}

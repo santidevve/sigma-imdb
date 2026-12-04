@@ -1,36 +1,36 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# SigmaIMDb — Catálogo de Películas y Series IMDb
 
-## Getting Started
+Aplicación web en **Next.js (App Router) + TypeScript + Tailwind CSS** con el diseño oscuro cinematográfico de SigmaPlay y acento **dorado IMDb (`#f5c518`)**, enfocada exclusivamente en explorar el catálogo de películas, series y anime con fichas de IMDb y tráilers oficiales de YouTube.
 
-First, run the development server:
+## Funcionalidades
+
+- **Tema oscuro + Dorado IMDb (`#f5c518`)** con barra flotante glassmórfica.
+- **Bilingüe `ES / EN`**: cambia tanto la interfaz como los metadatos consultados en TMDB (con fallback automático a inglés si falta sinopsis o tráiler).
+- **Inicio**: Hero Carousel interactivo, carrusel de plataformas de streaming y filas horizontales (*En Cartelera*, *Tendencias*, *Mejor Valoradas en IMDb*, *Películas Populares*, *Series Populares*, *Anime* y *Tu Lista*).
+- **Películas y Series**: búsqueda inline, ordenamiento, chips rápidos de género y panel de **Filtros Avanzados** (género, década, año, puntaje mínimo, idioma original, duración máxima).
+- **Búsqueda en vivo** en la barra superior con filtros `Todos`, `Películas` y `Series`.
+- **Modo Niños**: filtra el catálogo a títulos familiares/infantiles.
+- **Modal de Detalle**: tráiler oficial de YouTube embebido, calificación IMDb/TMDB, premios, reparto, botón **Abrir en IMDb**, **Mi Lista** (`localStorage`) y sección **Más como esto** (*Recomendados* / *Similares*).
+- **Modo Demo automático**: funciona de inmediato sin configurar claves; al añadir `TMDB_API_KEY` en `.env.local` cambia automáticamente al catálogo completo en vivo.
+
+## Inicio rápido
 
 ```bash
+cd imdb-catalog
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Abre `http://localhost:3000`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Configurar API Keys (Catálogo en vivo)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Edita `imdb-catalog/.env.local`:
 
-## Learn More
+```env
+TMDB_API_KEY=tu_api_key_o_token_v4_de_tmdb
+OMDB_API_KEY=tu_api_key_opcional_de_omdb
+```
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `TMDB_API_KEY`: gratis en https://www.themoviedb.org/settings/api
+- `OMDB_API_KEY` (opcional): gratis en https://www.omdbapi.com/apikey.aspx para mostrar puntaje exacto de IMDb, cantidad de votos y premios.

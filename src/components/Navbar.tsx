@@ -1,0 +1,300 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import {
+  Bookmark,
+  Clapperboard,
+  Film,
+  Globe,
+  Home,
+  Search,
+  Sparkles,
+  Star,
+  Tv,
+  X,
+} from "lucide-react";
+import { UI_TEXT } from "@/lib/i18n";
+import type { CatalogItem, LanguageCode, MediaType, NavTab, SearchResponse } from "@/lib/types";
+
+interface NavbarProps {
+  activeTab: NavTab;
+  onChangeTab: (tab: NavTab) => void;
+  lang: LanguageCode;
+  onToggleLang: () => void;
+  kidsMode: boolean;
+  onToggleKidsMode: () => void;
+  watchlistCount: number;
+  onSelectTitle: (item: CatalogItem) => void;
+}
+
+export function Navbar({
+  activeTab,
+  onChangeTab,
+  lang,
+  onToggleLang,
+  kidsMode,
+  onToggleKidsMode,
+  watchlistCount,
+  onSelectTitle,
+}: NavbarProps) {
+  const t = UI_TEXT[lang];
+  const [query, setQuery] = useState("");
+  const [searchFilter, setSearchFilter] = useState<"all" | MediaType>("all");
+  const [results, setResults] = useState<CatalogItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [openDropdown, setOpenDropdown] = useState(false);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(event.target as Node)) {
+        setOpenDropdown(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed) return;
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setLoading(true);
+      try {
+        const params = new URLSearchParams({
+          q: trimmed,
+          filter: searchFilter,
+          lang,
+          kids: String(kidsMode),
+        });
+        const res = await fetch(`/api/search?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        if (res.ok) {
+          const data = (await res.json()) as SearchResponse;
+          setResults(data.results);
+        }
+      } catch {
+        // Ignore aborted fetches
+      } finally {
+        setLoading(false);
+      }
+    }, 260);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, searchFilter, lang, kidsMode]);
+
+  const displayedResults = query.trim().length > 0 ? results : [];
+  const isSearching = query.trim().length > 0 && loading;
+
+  const navItems: { id: NavTab; label: string; icon: React.ReactNode; badge?: number }[] = [
+    { id: "home", label: t.nav.home, icon: <Home className="h-4 w-4" /> },
+    { id: "movie", label: t.nav.movie, icon: <Film className="h-4 w-4" /> },
+    { id: "tv", label: t.nav.tv, icon: <Tv className="h-4 w-4" /> },
+    {
+      id: "watchlist",
+      label: t.nav.watchlist,
+      icon: <Bookmark className="h-4 w-4" />,
+      badge: watchlistCount > 0 ? watchlistCount : undefined,
+    },
+  ];
+
+  return (
+    <header className="fixed inset-x-0 top-0 z-40 px-3 pt-3 sm:px-6 sm:pt-4">
+      <div className="mx-auto max-w-7xl">
+        <div className="glass-pill flex flex-wrap items-center justify-between gap-2 rounded-3xl px-3 py-2 shadow-[0_16px_44px_rgba(0,0,0,0.55)] lg:flex-nowrap lg:rounded-full lg:px-4">
+          {/* Brand Logo */}
+          <button
+            type="button"
+            onClick={() => onChangeTab("home")}
+            className="group flex flex-shrink-0 items-center gap-2.5 rounded-full py-1 pl-1 pr-2 text-left transition"
+          >
+            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#f5c518] text-[#09090d] shadow-[0_0_20px_rgba(245,197,24,0.45)] transition-transform group-hover:scale-105">
+              <Clapperboard className="h-5 w-5 stroke-[2.3]" />
+            </div>
+            <div className="hidden leading-tight sm:block">
+              <div className="flex items-center gap-1 text-sm font-extrabold tracking-tight text-white">
+                <span>Sigma</span>
+                <span className="rounded bg-[#f5c518] px-1.5 py-0.5 text-[11px] font-black text-[#09090d]">
+                  IMDb
+                </span>
+              </div>
+              <p className="text-[10px] font-medium text-white/55">{t.brandSubtitle}</p>
+            </div>
+          </button>
+
+          {/* Center Navigation Tabs */}
+          <nav className="order-3 flex w-full items-center justify-around gap-1 border-t border-white/10 pt-2 lg:order-2 lg:w-auto lg:justify-center lg:border-t-0 lg:pt-0">
+            {navItems.map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onChangeTab(item.id)}
+                  className={`flex flex-shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition-all sm:px-3.5 sm:text-sm ${
+                    active
+                      ? "bg-[#f5c518] text-[#09090d] shadow-[0_0_20px_rgba(245,197,24,0.35)]"
+                      : "text-white/75 hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                  {item.badge !== undefined && (
+                    <span
+                      className={`ml-0.5 rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
+                        active ? "bg-black/20 text-[#09090d]" : "bg-[#f5c518]/20 text-[#f5c518]"
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right Controls: Kids Mode, ES/EN, Live Search */}
+          <div className="order-2 flex flex-shrink-0 items-center gap-2 lg:order-3">
+            {/* Kids Mode Toggle */}
+            <button
+              type="button"
+              onClick={onToggleKidsMode}
+              title={t.nav.kidsMode}
+              className={`flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-bold transition-all ${
+                kidsMode
+                  ? "bg-emerald-400 text-[#07150e] shadow-[0_0_16px_rgba(52,211,153,0.45)]"
+                  : "bg-white/8 text-white/75 ring-1 ring-white/10 hover:bg-white/15 hover:text-white"
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">{t.nav.kidsMode}</span>
+              <span className="lg:hidden">Kids</span>
+            </button>
+
+            {/* ES / EN Switcher */}
+            <button
+              type="button"
+              onClick={onToggleLang}
+              aria-label="Switch language"
+              className="flex items-center gap-1 rounded-full bg-white/8 px-2.5 py-1.5 text-xs font-extrabold text-white/85 ring-1 ring-white/10 transition hover:bg-[#f5c518] hover:text-[#09090d]"
+            >
+              <Globe className="h-3.5 w-3.5" />
+              <span>{lang.toUpperCase()}</span>
+            </button>
+
+            {/* Live Search Box */}
+            <div ref={searchBoxRef} className="relative">
+              <div className="flex items-center rounded-full bg-white/8 px-3 py-1.5 ring-1 ring-white/12 transition focus-within:bg-black/65 focus-within:ring-[#f5c518]/75">
+                <Search className="mr-2 h-4 w-4 flex-shrink-0 text-white/55" />
+                <input
+                  type="text"
+                  value={query}
+                  onFocus={() => setOpenDropdown(true)}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setOpenDropdown(true);
+                  }}
+                  placeholder={t.nav.searchPlaceholder}
+                  className="w-28 bg-transparent text-xs text-white placeholder:text-white/45 focus:outline-none sm:w-44 md:w-52 sm:text-sm"
+                />
+                {query && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery("");
+                      setResults([]);
+                    }}
+                    aria-label="Clear search"
+                    className="ml-1 text-white/50 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Search Dropdown */}
+              {openDropdown && query.trim().length > 0 && (
+                <div className="glass-panel absolute right-0 top-12 z-50 w-[310px] overflow-hidden rounded-2xl shadow-2xl sm:w-[390px]">
+                  <div className="flex items-center justify-between border-b border-white/10 px-3 py-2.5">
+                    <div className="flex items-center gap-1.5">
+                      {(["all", "movie", "tv"] as const).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => setSearchFilter(f)}
+                          className={`rounded-full px-2.5 py-1 text-xs font-bold transition ${
+                            searchFilter === f
+                              ? "bg-[#f5c518] text-[#09090d]"
+                              : "bg-white/5 text-white/70 hover:bg-white/10 hover:text-white"
+                          }`}
+                        >
+                          {t.search[f]}
+                        </button>
+                      ))}
+                    </div>
+                    {!isSearching && (
+                      <span className="text-[11px] font-medium text-white/50">
+                        {displayedResults.length} {t.search.resultsCount}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="max-h-[380px] overflow-y-auto p-2">
+                    {isSearching ? (
+                      <div className="py-8 text-center text-xs text-white/60">
+                        {t.search.searching}
+                      </div>
+                    ) : displayedResults.length === 0 ? (
+                      <div className="py-8 text-center text-xs text-white/60">
+                        {t.search.noResults}
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        {displayedResults.map((item) => (
+                          <button
+                            key={`${item.mediaType}-${item.id}`}
+                            type="button"
+                            onClick={() => {
+                              onSelectTitle(item);
+                              setOpenDropdown(false);
+                            }}
+                            className="flex w-full items-center gap-3 rounded-xl p-2 text-left transition hover:bg-white/10"
+                          >
+                            <img
+                              src={item.posterUrl}
+                              alt={item.title}
+                              className="h-14 w-10 flex-shrink-0 rounded-lg object-cover ring-1 ring-white/10"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-sm font-bold text-white">{item.title}</p>
+                              <div className="mt-0.5 flex items-center gap-2 text-xs text-white/60">
+                                <span className="rounded bg-[#f5c518]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-[#f5c518]">
+                                  {item.mediaType === "tv" ? t.hero.tv : t.hero.movie}
+                                </span>
+                                <span>{item.releaseYear}</span>
+                                <span className="flex items-center gap-0.5 text-[#f5c518]">
+                                  <Star className="h-3 w-3 fill-[#f5c518]" />
+                                  {item.rating.toFixed(1)}
+                                </span>
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+  );
+}
