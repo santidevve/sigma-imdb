@@ -105,9 +105,12 @@ export function Navbar({
   ];
 
   return (
-    <header className="fixed inset-x-0 top-0 z-40 px-3 pt-3 sm:px-6 sm:pt-4">
+    <header
+      style={{ paddingTop: "max(0.75rem, env(safe-area-inset-top))" }}
+      className="fixed inset-x-0 top-0 z-40 px-3 sm:px-6"
+    >
       <div className="mx-auto max-w-7xl">
-        <div className="glass-pill flex flex-wrap items-center justify-between gap-2 rounded-3xl px-3 py-2 shadow-[0_16px_44px_rgba(0,0,0,0.55)] lg:flex-nowrap lg:rounded-full lg:px-4">
+        <div className="glass-pill flex flex-wrap items-center justify-between gap-2 rounded-full px-3 py-2 shadow-[0_16px_44px_rgba(0,0,0,0.55)] lg:flex-nowrap lg:px-4">
           {/* Brand Logo */}
           <button
             type="button"
@@ -128,8 +131,8 @@ export function Navbar({
             </div>
           </button>
 
-          {/* Center Navigation Tabs */}
-          <nav className="order-3 flex w-full items-center justify-around gap-1 border-t border-white/10 pt-2 lg:order-2 lg:w-auto lg:justify-center lg:border-t-0 lg:pt-0">
+          {/* Center Navigation Tabs (Desktop/Tablet; mobile uses MobileBottomNav) */}
+          <nav className="order-3 hidden w-full items-center justify-around gap-1 border-t border-white/10 pt-2 md:flex lg:order-2 lg:w-auto lg:justify-center lg:border-t-0 lg:pt-0">
             {navItems.map((item) => {
               const active = activeTab === item.id;
               return (

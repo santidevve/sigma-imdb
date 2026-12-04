@@ -16,8 +16,10 @@ import { CatalogRow } from "./CatalogRow";
 import { ExploreView } from "./ExploreView";
 import { HeroCarousel } from "./HeroCarousel";
 import { MiniTrailerPlayer } from "./MiniTrailerPlayer";
+import { MobileBottomNav } from "./MobileBottomNav";
 import { MyListView } from "./MyListView";
 import { Navbar } from "./Navbar";
+import { PwaManager } from "./PwaManager";
 import { StreamingProvidersRow } from "./StreamingProvidersRow";
 import { TitleDetailModal } from "./TitleDetailModal";
 import { TrailerPlayerView } from "./TrailerPlayerView";
@@ -88,6 +90,10 @@ export function CatalogApp() {
         const savedKids = localStorage.getItem(KIDS_KEY);
         if (savedKids === "true") {
           setKidsMode(true);
+        }
+        const urlTab = new URLSearchParams(window.location.search).get("tab");
+        if (urlTab === "movie" || urlTab === "tv" || urlTab === "watchlist") {
+          setActiveTab(urlTab);
         }
       } catch {
         // Ignore storage errors
@@ -456,9 +462,20 @@ export function CatalogApp() {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-white/8 bg-[#050508] px-4 py-8 text-center text-xs text-white/45 sm:px-8">
+      <footer className="border-t border-white/8 bg-[#050508] px-4 pt-8 pb-24 text-center text-xs text-white/45 sm:px-8 md:pb-8">
         <p>{t.footer.credit}</p>
       </footer>
+
+      {/* Mobile App Bottom Navigation */}
+      <MobileBottomNav
+        activeTab={activeTab}
+        onChangeTab={handleTabChange}
+        lang={lang}
+        watchlistCount={watchlist.length}
+      />
+
+      {/* PWA Service Worker, Offline Indicator & Install Prompt */}
+      <PwaManager lang={lang} hasMiniPlayer={showingMiniPlayer && !modalTitle} />
 
       {/* Persistent Bottom-Right Mini Trailer Player (SigmaPlay PiP) */}
       {showingMiniPlayer && !modalTitle && playerSession && (

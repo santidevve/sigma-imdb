@@ -26,7 +26,7 @@ export function MiniTrailerPlayer({
   return (
     <aside
       aria-label={item.title}
-      className="fixed bottom-4 right-4 z-40 w-[300px] overflow-hidden rounded-2xl bg-[#101019]/95 shadow-[0_24px_64px_rgba(0,0,0,0.85)] ring-1 ring-[#f5c518]/45 backdrop-blur-xl sm:w-[360px]"
+      className="fixed bottom-20 right-3 z-40 w-[300px] overflow-hidden rounded-2xl bg-[#101019]/95 shadow-[0_24px_64px_rgba(0,0,0,0.85)] ring-1 ring-[#f5c518]/45 backdrop-blur-xl md:bottom-4 md:right-4 sm:w-[360px]"
     >
       {/* Header Bar */}
       <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 py-2">

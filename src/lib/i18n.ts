@@ -247,6 +247,15 @@ export const UI_TEXT = {
         "Mostrando catálogo de muestra con fichas IMDb reales. Añade TMDB_API_KEY (y opcionalmente OMDB_API_KEY) en imdb-catalog/.env.local para activar el catálogo completo en vivo.",
       dismiss: "Ocultar",
     },
+    pwa: {
+      installTitle: "Instala SigmaIMDb en tu teléfono",
+      installDesc: "Acceso directo en pantalla de inicio y navegación rápida tipo app.",
+      installButton: "Instalar App",
+      iosTitle: "Añade SigmaIMDb a tu iPhone",
+      iosDesc: "Pulsa Compartir y elige \"Añadir a pantalla de inicio\".",
+      offlineBanner: "Sin conexión · Mostrando catálogo en caché y Mi Lista",
+      dismiss: "Cerrar",
+    },
     footer: {
       credit: "SigmaIMDb · Catálogo puro con datos de TMDB & IMDb/OMDb · Sin descargas ni streams de terceros",
     },
@@ -372,6 +381,15 @@ export const UI_TEXT = {
       badge: "Demo Mode",
       message:
         "Showing sample catalog with real IMDb metadata. Add TMDB_API_KEY (and optionally OMDB_API_KEY) in imdb-catalog/.env.local to unlock the full live catalog.",
+      dismiss: "Dismiss",
+    },
+    pwa: {
+      installTitle: "Install SigmaIMDb App",
+      installDesc: "Add to your home screen for a fast, full-screen mobile experience.",
+      installButton: "Install App",
+      iosTitle: "Add SigmaIMDb to iPhone",
+      iosDesc: "Tap Share and choose \"Add to Home Screen\".",
+      offlineBanner: "Offline · Browsing cached catalog & My List",
       dismiss: "Dismiss",
     },
     footer: {
