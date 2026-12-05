@@ -1,6 +1,6 @@
 export type MediaType = "movie" | "tv";
 export type LanguageCode = "es" | "en";
-export type NavTab = "home" | "foryou" | "movie" | "tv" | "watchlist";
+export type NavTab = "home" | "foryou" | "match" | "movie" | "tv" | "watchlist";
 
 export type MoodId =
   | "adrenaline"
@@ -193,4 +193,57 @@ export interface PersonalizedCatalogResponse {
   isDemo: boolean;
   mood: MoodId;
   rows: PersonalizedRow[];
+}
+
+export interface SharedList {
+  id: string;
+  ownerId: string;
+  ownerName: string;
+  title: string;
+  description: string;
+  emoji: string;
+  isPublic: boolean;
+  items: CatalogItem[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type MatchRoomStatus = "waiting" | "active" | "finished";
+
+export interface MatchRoom {
+  code: string;
+  hostUid: string;
+  hostName: string;
+  guestUid: string | null;
+  guestName: string | null;
+  mood: MoodId;
+  mediaType: "movie" | "tv" | "all";
+  maxRuntime: number | null;
+  deck: CatalogItem[];
+  hostLikes: string[];
+  hostPasses: string[];
+  guestLikes: string[];
+  guestPasses: string[];
+  status: MatchRoomStatus;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface DecideRequest {
+  mood: MoodId;
+  maxRuntime?: number | null;
+  mediaType?: "movie" | "tv" | "all";
+  providerIds?: number[];
+  traits?: PersonalityTraitId[];
+  favoriteGenreIds?: number[];
+  excludeKeys?: string[];
+  lang: LanguageCode;
+  kids: boolean;
+}
+
+export interface DecideResponse {
+  isDemo: boolean;
+  pick: CatalogItem | null;
+  alternativesCount: number;
+  reason: string;
 }

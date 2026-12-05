@@ -4,7 +4,7 @@ rules_version = '2';
 // Assumed Data Model
 // ===============================================================
 //
-// This security rules file assumes the following data structure
+// This security rules file assumes the following data structures
 // for the SigmaIMDb web application:
 //
 // Collection: users
@@ -25,6 +25,49 @@ rules_version = '2';
 //   - lang: string (optional, enum: 'es' | 'en') - UI language preference
 //   - kidsMode: bool (optional) - kids-safe catalog filter preference
 //   - updatedAt: number (>= 0) or timestamp (optional) - last sync timestamp
+//
+// Collection: sharedLists
+// Document ID: {listId} (1..64 chars, must match data.id)
+// Access Pattern: Public single-doc get when isPublic == true (unauthenticated
+//                 allowed for /list/{listId} sharing), owner get/list (filtered
+//                 by ownerId == auth.uid), owner create/update/delete.
+// Fields (all required; unknown fields denied; id/ownerId/createdAt immutable):
+//   - id: string (required, 1..64 chars, immutable, == listId) - list identifier
+//   - ownerId: string (required, 1..128 chars, immutable) - owner Firebase UID
+//   - ownerName: string (required, 0..100 chars) - denormalized display name
+//   - title: string (required, 1..80 chars) - collection title
+//   - description: string (required, 0..300 chars) - collection description
+//   - emoji: string (required, 0..12 chars) - icon emoji
+//   - isPublic: bool (required) - whether publicly fetchable by listId
+//   - items: list (required, 0..60 items) - CatalogItem entries
+//   - createdAt: number (required, >= 0, immutable) - creation epoch ms
+//   - updatedAt: number (required, >= 0) - last update epoch ms
+//
+// Collection: matchRooms
+// Document ID: {roomCode} (4..8 chars, must match data.code)
+// Access Pattern: Authenticated single-doc get (for opening/subscribing by code),
+//                 collection listing strictly forbidden, host creates/deletes,
+//                 host updates host swipes/status, non-host guest joins once
+//                 when guestUid == null, joined guest updates guest swipes/status.
+// Fields (all required; unknown fields denied; code/hostUid/deck/createdAt/
+//         mood/mediaType/maxRuntime immutable on update):
+//   - code: string (required, 4..8 chars, immutable, == roomCode) - room code
+//   - hostUid: string (required, 1..128 chars, immutable) - host Firebase UID
+//   - hostName: string (required, 0..100 chars) - host display name
+//   - guestUid: string (1..128 chars) | null (required) - guest Firebase UID
+//   - guestName: string (0..100 chars) | null (required) - guest display name
+//   - mood: string (required, immutable, enum: 'adrenaline' | 'mindbender' |
+//                   'comfort' | 'emotional' | 'dark' | 'fantasy')
+//   - mediaType: string (required, immutable, enum: 'movie' | 'tv' | 'all')
+//   - maxRuntime: number (30..300) | null (required, immutable)
+//   - deck: list (required, 1..20 items, immutable) - CatalogItem swipe deck
+//   - hostLikes: list (required, 0..20 items) - item keys liked by host
+//   - hostPasses: list (required, 0..20 items) - item keys passed by host
+//   - guestLikes: list (required, 0..20 items) - item keys liked by guest
+//   - guestPasses: list (required, 0..20 items) - item keys passed by guest
+//   - status: string (required, enum: 'waiting' | 'active' | 'finished')
+//   - createdAt: number (required, >= 0, immutable) - creation epoch ms
+//   - updatedAt: number (required, >= 0) - last update epoch ms
 //
 // ===============================================================
 
@@ -49,6 +92,47 @@ service cloud.firestore {
     // Ensure the document contains only explicitly permitted fields.
     function hasOnlyAllowedFields(data, fields) {
       return data.keys().hasOnly(fields);
+    }
+
+    // Ensure the document contains all required fields.
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Ensure none of the listed immutable fields were modified on update.
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Ensure only the explicitly allowed subset of fields changed on update.
+    function onlyAffectedFields(fields) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+
+    // Validate a required string value with strict min/max length bounds.
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // Validate a nullable string value with strict min/max length bounds.
+    function isValidNullableString(val, minLen, maxLen) {
+      return val == null || isValidString(val, minLen, maxLen);
+    }
+
+    // Validate a required list value with strict min/max item count bounds.
+    function isValidListRange(val, minSize, maxSize) {
+      return val is list && val.size() >= minSize && val.size() <= maxSize;
+    }
+
+    // Validate a non-negative number (int or float).
+    function isValidNonNegativeNumber(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    // Validate a nullable runtime limit (null or number between 30 and 300 minutes).
+    function isValidNullableRuntime(val) {
+      return val == null ||
+        ((val is int || val is float) && val >= 30 && val <= 300);
     }
 
     // Validate an optional string field with strict min/max length bounds.
@@ -125,6 +209,84 @@ service cloud.firestore {
         isValidOptionalUpdatedAt(data, 'updatedAt');
     }
 
+    function isValidSharedList(data) {
+      let allowedFields = [
+        'id',
+        'ownerId',
+        'ownerName',
+        'title',
+        'description',
+        'emoji',
+        'isPublic',
+        'items',
+        'createdAt',
+        'updatedAt'
+      ];
+
+      return hasOnlyAllowedFields(data, allowedFields) &&
+        hasRequiredFields(data, allowedFields) &&
+        isValidString(data.id, 1, 64) &&
+        isValidString(data.ownerId, 1, 128) &&
+        isValidString(data.ownerName, 0, 100) &&
+        isValidString(data.title, 1, 80) &&
+        isValidString(data.description, 0, 300) &&
+        isValidString(data.emoji, 0, 12) &&
+        data.isPublic is bool &&
+        isValidListRange(data.items, 0, 60) &&
+        isValidNonNegativeNumber(data.createdAt) &&
+        isValidNonNegativeNumber(data.updatedAt);
+    }
+
+    function isValidMatchRoom(data) {
+      let allowedFields = [
+        'code',
+        'hostUid',
+        'hostName',
+        'guestUid',
+        'guestName',
+        'mood',
+        'mediaType',
+        'maxRuntime',
+        'deck',
+        'hostLikes',
+        'hostPasses',
+        'guestLikes',
+        'guestPasses',
+        'status',
+        'createdAt',
+        'updatedAt'
+      ];
+      let allowedMoods = [
+        'adrenaline',
+        'mindbender',
+        'comfort',
+        'emotional',
+        'dark',
+        'fantasy'
+      ];
+      let allowedMediaTypes = ['movie', 'tv', 'all'];
+      let allowedStatuses = ['waiting', 'active', 'finished'];
+
+      return hasOnlyAllowedFields(data, allowedFields) &&
+        hasRequiredFields(data, allowedFields) &&
+        isValidString(data.code, 4, 8) &&
+        isValidString(data.hostUid, 1, 128) &&
+        isValidString(data.hostName, 0, 100) &&
+        isValidNullableString(data.guestUid, 1, 128) &&
+        isValidNullableString(data.guestName, 0, 100) &&
+        data.mood is string && data.mood in allowedMoods &&
+        data.mediaType is string && data.mediaType in allowedMediaTypes &&
+        isValidNullableRuntime(data.maxRuntime) &&
+        isValidListRange(data.deck, 1, 20) &&
+        isValidListRange(data.hostLikes, 0, 20) &&
+        isValidListRange(data.hostPasses, 0, 20) &&
+        isValidListRange(data.guestLikes, 0, 20) &&
+        isValidListRange(data.guestPasses, 0, 20) &&
+        data.status is string && data.status in allowedStatuses &&
+        isValidNonNegativeNumber(data.createdAt) &&
+        isValidNonNegativeNumber(data.updatedAt);
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -142,6 +304,97 @@ service cloud.firestore {
 
       // Owner may delete their own profile document.
       allow delete: if isOwner(userId);
+    }
+
+    match /sharedLists/{listId} {
+      // Anyone with the listId may view public lists; owners may always view their own.
+      allow get: if resource != null &&
+        (resource.data.isPublic == true ||
+          (isAuthenticated() && resource.data.ownerId == request.auth.uid));
+
+      // Owners may list/query only their own lists (e.g., where('ownerId', '==', uid)).
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+
+      // Authenticated users may create lists owned by themselves with matching document ID.
+      allow create: if isAuthenticated() &&
+        request.resource.data.ownerId == request.auth.uid &&
+        request.resource.data.id == listId &&
+        isValidSharedList(request.resource.data);
+
+      // Only the owner may update; id, ownerId, and createdAt remain immutable.
+      allow update: if isAuthenticated() &&
+        resource.data.ownerId == request.auth.uid &&
+        request.resource.data.ownerId == resource.data.ownerId &&
+        request.resource.data.id == listId &&
+        areImmutableFieldsUnchanged(['id', 'ownerId', 'createdAt']) &&
+        isValidSharedList(request.resource.data);
+
+      // Only the owner may delete their shared list.
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /matchRooms/{roomCode} {
+      // Any authenticated user who knows the room code may fetch/subscribe to the room.
+      allow get: if isAuthenticated();
+
+      // Never allow listing/enumerating match rooms.
+      allow list: if false;
+
+      // Authenticated users may create a room as host with matching code and no guest yet.
+      allow create: if isAuthenticated() &&
+        request.resource.data.hostUid == request.auth.uid &&
+        request.resource.data.code == roomCode &&
+        request.resource.data.guestUid == null &&
+        isValidMatchRoom(request.resource.data);
+
+      // Updates must keep immutable room settings intact, pass schema validation,
+      // and satisfy one of the three authorized participant transitions.
+      allow update: if isAuthenticated() &&
+        isValidMatchRoom(request.resource.data) &&
+        areImmutableFieldsUnchanged([
+          'code',
+          'hostUid',
+          'deck',
+          'createdAt',
+          'mood',
+          'mediaType',
+          'maxRuntime'
+        ]) &&
+        (
+          // Case A: Host updating their swipes, name, or room status.
+          (resource.data.hostUid == request.auth.uid &&
+            onlyAffectedFields([
+              'hostLikes',
+              'hostPasses',
+              'status',
+              'updatedAt',
+              'hostName'
+            ])) ||
+          // Case B: Non-host guest joining an open, non-finished room.
+          (resource.data.guestUid == null &&
+            resource.data.status != 'finished' &&
+            resource.data.hostUid != request.auth.uid &&
+            request.resource.data.guestUid == request.auth.uid &&
+            onlyAffectedFields([
+              'guestUid',
+              'guestName',
+              'status',
+              'updatedAt'
+            ])) ||
+          // Case C: Joined guest updating their swipes, name, or room status.
+          (resource.data.guestUid != null &&
+            resource.data.guestUid == request.auth.uid &&
+            onlyAffectedFields([
+              'guestLikes',
+              'guestPasses',
+              'status',
+              'updatedAt',
+              'guestName'
+            ]))
+        );
+
+      // Only the host may delete the match room.
+      allow delete: if isAuthenticated() && resource.data.hostUid == request.auth.uid;
     }
 
     // ===============================================================

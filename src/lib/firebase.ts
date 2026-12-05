@@ -14,8 +14,28 @@ import {
   type Auth,
   type User,
 } from "firebase/auth";
-import { doc, getDoc, getFirestore, setDoc, type Firestore } from "firebase/firestore";
-import type { AuthUserInfo, UserProfile } from "./types";
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  getFirestore,
+  onSnapshot,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+  type Firestore,
+} from "firebase/firestore";
+import type {
+  AuthUserInfo,
+  CatalogItem,
+  MatchRoom,
+  MoodId,
+  SharedList,
+  UserProfile,
+} from "./types";
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
@@ -174,5 +194,282 @@ export async function saveUserProfile(uid: string, profile: UserProfile): Promis
     await setDoc(doc(fb.db, "users", uid), payload, { merge: true });
   } catch {
     // Local cache preserves profile even offline or before Firestore propagation completes
+  }
+}
+
+// ============================================================================
+// SHARED CUSTOM LISTS (sharedLists/{listId})
+// ============================================================================
+
+const LOCAL_LISTS_PREFIX = "sigmaimdb_shared_lists_v1_";
+
+function readLocalLists(uid: string): SharedList[] {
+  try {
+    const raw = localStorage.getItem(`${LOCAL_LISTS_PREFIX}${uid}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as SharedList[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalLists(uid: string, lists: SharedList[]): void {
+  try {
+    localStorage.setItem(`${LOCAL_LISTS_PREFIX}${uid}`, JSON.stringify(lists));
+  } catch {}
+}
+
+function randomShortId(length = 8): string {
+  const chars = "abcdefghjkmnpqrstuvwxyz23456789";
+  let out = "";
+  for (let i = 0; i < length; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
+
+export async function getUserSharedLists(uid: string): Promise<SharedList[]> {
+  const local = readLocalLists(uid);
+  const fb = ensureFirebase();
+  if (!fb) return local;
+
+  try {
+    const q = query(collection(fb.db, "sharedLists"), where("ownerId", "==", uid));
+    const snap = await getDocs(q);
+    const lists = snap.docs
+      .map((d) => d.data() as SharedList)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    writeLocalLists(uid, lists);
+    return lists;
+  } catch {
+    return local;
+  }
+}
+
+export async function getSharedListById(listId: string): Promise<SharedList | null> {
+  const fb = ensureFirebase();
+  if (!fb) return null;
+  try {
+    const snap = await getDoc(doc(fb.db, "sharedLists", listId));
+    return snap.exists() ? (snap.data() as SharedList) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function createSharedList(
+  ownerId: string,
+  ownerName: string,
+  input: {
+    title: string;
+    description: string;
+    emoji: string;
+    isPublic: boolean;
+    items?: CatalogItem[];
+  }
+): Promise<SharedList> {
+  const now = Date.now();
+  const id = randomShortId(8);
+  const list: SharedList = {
+    id,
+    ownerId,
+    ownerName: (ownerName || "SigmaIMDb").slice(0, 100),
+    title: input.title.trim().slice(0, 80),
+    description: input.description.trim().slice(0, 300),
+    emoji: (input.emoji || "🎬").slice(0, 12),
+    isPublic: Boolean(input.isPublic),
+    items: (input.items ?? []).slice(0, 60),
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const existing = readLocalLists(ownerId);
+  writeLocalLists(ownerId, [list, ...existing]);
+
+  const fb = ensureFirebase();
+  if (fb) {
+    await setDoc(doc(fb.db, "sharedLists", id), list);
+  }
+  return list;
+}
+
+export async function updateSharedList(list: SharedList): Promise<SharedList> {
+  const updated: SharedList = {
+    ...list,
+    title: list.title.trim().slice(0, 80),
+    description: list.description.trim().slice(0, 300),
+    emoji: (list.emoji || "🎬").slice(0, 12),
+    items: list.items.slice(0, 60),
+    updatedAt: Date.now(),
+  };
+
+  const existing = readLocalLists(updated.ownerId);
+  writeLocalLists(
+    updated.ownerId,
+    existing.map((l) => (l.id === updated.id ? updated : l))
+  );
+
+  const fb = ensureFirebase();
+  if (fb) {
+    await setDoc(doc(fb.db, "sharedLists", updated.id), updated);
+  }
+  return updated;
+}
+
+export async function deleteSharedList(ownerId: string, listId: string): Promise<void> {
+  const existing = readLocalLists(ownerId);
+  writeLocalLists(
+    ownerId,
+    existing.filter((l) => l.id !== listId)
+  );
+  const fb = ensureFirebase();
+  if (fb) {
+    await deleteDoc(doc(fb.db, "sharedLists", listId));
+  }
+}
+
+// ============================================================================
+// REAL-TIME MATCH ROOMS (matchRooms/{roomCode})
+// ============================================================================
+
+export function generateRoomCode(): string {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let code = "";
+  for (let i = 0; i < 5; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return code;
+}
+
+export async function createMatchRoom(
+  hostUid: string,
+  hostName: string,
+  options: {
+    mood: MoodId;
+    mediaType: "movie" | "tv" | "all";
+    maxRuntime: number | null;
+  },
+  deck: CatalogItem[]
+): Promise<MatchRoom> {
+  const fb = ensureFirebase();
+  if (!fb) throw new Error("Firebase is required for Match Rooms");
+
+  const code = generateRoomCode();
+  const now = Date.now();
+  const room: MatchRoom = {
+    code,
+    hostUid,
+    hostName: (hostName || "Host").slice(0, 100),
+    guestUid: null,
+    guestName: null,
+    mood: options.mood,
+    mediaType: options.mediaType,
+    maxRuntime: options.maxRuntime,
+    deck: deck.slice(0, 20),
+    hostLikes: [],
+    hostPasses: [],
+    guestLikes: [],
+    guestPasses: [],
+    status: "waiting",
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await setDoc(doc(fb.db, "matchRooms", code), room);
+  return room;
+}
+
+export async function joinMatchRoom(
+  rawCode: string,
+  uid: string,
+  displayName: string
+): Promise<MatchRoom> {
+  const fb = ensureFirebase();
+  if (!fb) throw new Error("Firebase is required for Match Rooms");
+
+  const code = rawCode.trim().toUpperCase();
+  const ref = doc(fb.db, "matchRooms", code);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) {
+    throw new Error("ROOM_NOT_FOUND");
+  }
+
+  const room = snap.data() as MatchRoom;
+  if (room.hostUid === uid || room.guestUid === uid) {
+    return room;
+  }
+
+  if (room.guestUid !== null) {
+    throw new Error("ROOM_FULL");
+  }
+
+  const now = Date.now();
+  const patch = {
+    guestUid: uid,
+    guestName: (displayName || "Invitado").slice(0, 100),
+    status: "active" as const,
+    updatedAt: now,
+  };
+  await updateDoc(ref, patch);
+  return { ...room, ...patch };
+}
+
+export function subscribeToMatchRoom(
+  rawCode: string,
+  callback: (room: MatchRoom | null) => void
+): () => void {
+  const fb = ensureFirebase();
+  if (!fb) return () => {};
+  const code = rawCode.trim().toUpperCase();
+  return onSnapshot(doc(fb.db, "matchRooms", code), (snap) => {
+    callback(snap.exists() ? (snap.data() as MatchRoom) : null);
+  });
+}
+
+export async function recordMatchSwipe(
+  room: MatchRoom,
+  uid: string,
+  itemKey: string,
+  liked: boolean
+): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) return;
+  const ref = doc(fb.db, "matchRooms", room.code);
+
+  const isHost = room.hostUid === uid;
+  const isGuest = room.guestUid === uid;
+  if (!isHost && !isGuest) return;
+
+  if (isHost) {
+    const hostLikes = liked
+      ? Array.from(new Set([...room.hostLikes, itemKey])).slice(0, 20)
+      : room.hostLikes.filter((k) => k !== itemKey);
+    const hostPasses = !liked
+      ? Array.from(new Set([...room.hostPasses, itemKey])).slice(0, 20)
+      : room.hostPasses.filter((k) => k !== itemKey);
+    const hostDone = hostLikes.length + hostPasses.length >= room.deck.length;
+    const guestDone = room.guestLikes.length + room.guestPasses.length >= room.deck.length;
+    await updateDoc(ref, {
+      hostLikes,
+      hostPasses,
+      status: hostDone && guestDone && room.guestUid ? "finished" : room.guestUid ? "active" : "waiting",
+      updatedAt: Date.now(),
+    });
+  } else {
+    const guestLikes = liked
+      ? Array.from(new Set([...room.guestLikes, itemKey])).slice(0, 20)
+      : room.guestLikes.filter((k) => k !== itemKey);
+    const guestPasses = !liked
+      ? Array.from(new Set([...room.guestPasses, itemKey])).slice(0, 20)
+      : room.guestPasses.filter((k) => k !== itemKey);
+    const hostDone = room.hostLikes.length + room.hostPasses.length >= room.deck.length;
+    const guestDone = guestLikes.length + guestPasses.length >= room.deck.length;
+    await updateDoc(ref, {
+      guestLikes,
+      guestPasses,
+      status: hostDone && guestDone ? "finished" : "active",
+      updatedAt: Date.now(),
+    });
   }
 }

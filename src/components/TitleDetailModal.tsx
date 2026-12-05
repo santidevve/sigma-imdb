@@ -7,6 +7,7 @@ import {
   Clock,
   ExternalLink,
   Film,
+  FolderPlus,
   Play,
   Plus,
   Star,
@@ -15,7 +16,13 @@ import {
   X,
 } from "lucide-react";
 import { UI_TEXT } from "@/lib/i18n";
-import type { CatalogItem, LanguageCode, MediaType, TitleDetail } from "@/lib/types";
+import type {
+  CatalogItem,
+  LanguageCode,
+  MediaType,
+  SharedList,
+  TitleDetail,
+} from "@/lib/types";
 import { MediaCard } from "./MediaCard";
 
 interface TitleDetailModalProps {
@@ -24,6 +31,8 @@ interface TitleDetailModalProps {
   lang: LanguageCode;
   isInWatchlist: (item: CatalogItem) => boolean;
   onToggleWatchlist: (item: CatalogItem) => void;
+  sharedLists?: SharedList[];
+  onToggleInSharedList?: (listId: string, item: CatalogItem) => void;
   onOpenPlayer: (item: CatalogItem, detail?: TitleDetail) => void;
   onSelectRelated: (item: CatalogItem) => void;
   onClose: () => void;
@@ -35,6 +44,8 @@ export function TitleDetailModal({
   lang,
   isInWatchlist,
   onToggleWatchlist,
+  sharedLists,
+  onToggleInSharedList,
   onOpenPlayer,
   onSelectRelated,
   onClose,
@@ -43,6 +54,7 @@ export function TitleDetailModal({
   const [detail, setDetail] = useState<TitleDetail | null>(null);
   const [muted, setMuted] = useState(true);
   const [relatedTab, setRelatedTab] = useState<"recommended" | "similar">("recommended");
+  const [showListPicker, setShowListPicker] = useState(false);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -202,6 +214,56 @@ export function TitleDetailModal({
                   {saved ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
                   <span>{saved ? t.modal.removeFromList : t.modal.addToList}</span>
                 </button>
+
+                {onToggleInSharedList && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setShowListPicker((p) => !p)}
+                      className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-2.5 text-sm font-bold text-white ring-1 ring-white/15 transition hover:bg-white/18"
+                    >
+                      <FolderPlus className="h-4 w-4 text-[#f5c518]" />
+                      <span>{t.lists.addToCollection}</span>
+                    </button>
+
+                    {showListPicker && (
+                      <div className="glass-panel absolute left-0 top-12 z-30 w-64 space-y-1.5 rounded-2xl p-3 shadow-2xl ring-1 ring-white/15">
+                        {sharedLists && sharedLists.length > 0 ? (
+                          sharedLists.map((list) => {
+                            const inList = list.items.some(
+                              (i) => i.id === detail.id && i.mediaType === detail.mediaType
+                            );
+                            return (
+                              <button
+                                key={list.id}
+                                type="button"
+                                onClick={() => onToggleInSharedList(list.id, detail)}
+                                className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold transition ${
+                                  inList
+                                    ? "bg-[#f5c518]/18 text-[#f5c518]"
+                                    : "text-white/85 hover:bg-white/10"
+                                }`}
+                              >
+                                <span className="truncate">
+                                  {list.emoji} {list.title}
+                                </span>
+                                {inList ? (
+                                  <Check className="h-3.5 w-3.5 flex-shrink-0" />
+                                ) : (
+                                  <Plus className="h-3.5 w-3.5 flex-shrink-0 text-white/50" />
+                                )}
+                              </button>
+                            );
+                          })
+                        ) : (
+                          <p className="px-2 py-2 text-xs leading-relaxed text-white/60">
+                            {t.lists.noListsYetHint}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Ratings & Metadata Chips */}

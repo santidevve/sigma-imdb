@@ -1,12 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Clapperboard, Pencil, Sparkles, X } from "lucide-react";
+import { Clapperboard, Dices, Pencil, Sparkles, Users, X } from "lucide-react";
 import {
+  createSharedList,
+  deleteSharedList,
+  getUserSharedLists,
   loadUserProfile,
   saveUserProfile,
   signOutUser,
   subscribeToAuth,
+  updateSharedList,
 } from "@/lib/firebase";
 import { UI_TEXT } from "@/lib/i18n";
 import { MOODS, computeArchetype } from "@/lib/personalization";
@@ -20,15 +24,18 @@ import type {
   NavTab,
   PersonalizedCatalogResponse,
   PersonalizedRow,
+  SharedList,
   StreamingProvider,
   TitleDetail,
   UserProfile,
 } from "@/lib/types";
+import { ArchetypeShareModal } from "./ArchetypeShareModal";
 import { AuthScreen } from "./AuthScreen";
 import { CatalogRow } from "./CatalogRow";
 import { ExploreView } from "./ExploreView";
 import { ForYouView } from "./ForYouView";
 import { HeroCarousel } from "./HeroCarousel";
+import { MatchRoomView } from "./MatchRoomView";
 import { MiniTrailerPlayer } from "./MiniTrailerPlayer";
 import { MobileBottomNav } from "./MobileBottomNav";
 import { MyListView } from "./MyListView";
@@ -37,6 +44,7 @@ import { PersonalityQuiz, type QuizDraft } from "./PersonalityQuiz";
 import { PwaManager } from "./PwaManager";
 import { StreamingProvidersRow } from "./StreamingProvidersRow";
 import { TitleDetailModal } from "./TitleDetailModal";
+import { TonightDeciderModal } from "./TonightDeciderModal";
 import { TrailerPlayerView } from "./TrailerPlayerView";
 
 const WATCHLIST_KEY = "sigmaimdb_watchlist_v1";
@@ -94,6 +102,12 @@ export function CatalogApp() {
   const [playerSession, setPlayerSession] = useState<PlayerSession | null>(null);
   const [demoDismissed, setDemoDismissed] = useState(false);
 
+  // New features state: Shareable Lists, Tonight Decider, Archetype Share Card, Match Invite
+  const [sharedLists, setSharedLists] = useState<SharedList[]>([]);
+  const [showDecider, setShowDecider] = useState(false);
+  const [showShareCard, setShowShareCard] = useState(false);
+  const [matchInviteCode, setMatchInviteCode] = useState<string | null>(null);
+
   const t = UI_TEXT[lang];
 
   // 1. Hydrate local preferences & PWA shortcut tab
@@ -120,12 +134,18 @@ export function CatalogApp() {
         if (savedKids === "true") {
           setKidsMode(true);
         }
-        const urlTab = new URLSearchParams(window.location.search).get("tab");
-        if (
+        const params = new URLSearchParams(window.location.search);
+        const urlMatch = params.get("match");
+        const urlTab = params.get("tab");
+        if (urlMatch && urlMatch.trim().length >= 4) {
+          setMatchInviteCode(urlMatch.trim().toUpperCase());
+          setActiveTab("match");
+        } else if (
           urlTab === "movie" ||
           urlTab === "tv" ||
           urlTab === "watchlist" ||
-          urlTab === "foryou"
+          urlTab === "foryou" ||
+          urlTab === "match"
         ) {
           setActiveTab(urlTab);
         }
@@ -455,6 +475,65 @@ export function CatalogApp() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, []);
 
+  // Load user's custom shareable lists from Firestore
+  useEffect(() => {
+    if (!authUid) {
+      Promise.resolve().then(() => setSharedLists([]));
+      return;
+    }
+    let active = true;
+    Promise.resolve().then(async () => {
+      const lists = await getUserSharedLists(authUid);
+      if (active) setSharedLists(lists);
+    });
+    return () => {
+      active = false;
+    };
+  }, [authUid]);
+
+  const handleCreateSharedList = useCallback(
+    async (input: {
+      title: string;
+      description: string;
+      emoji: string;
+      isPublic: boolean;
+    }) => {
+      if (!authUser) return;
+      const ownerName =
+        userProfile?.displayName || authUser.displayName || t.forYou.guestName;
+      const created = await createSharedList(authUser.uid, ownerName, input);
+      setSharedLists((prev) => [created, ...prev]);
+    },
+    [authUser, userProfile, t.forYou.guestName]
+  );
+
+  const handleToggleItemInSharedList = useCallback(
+    async (listId: string, item: CatalogItem) => {
+      const target = sharedLists.find((l) => l.id === listId);
+      if (!target) return;
+      const exists = target.items.some(
+        (i) => i.id === item.id && i.mediaType === item.mediaType
+      );
+      const nextItems = exists
+        ? target.items.filter(
+            (i) => !(i.id === item.id && i.mediaType === item.mediaType)
+          )
+        : [item, ...target.items];
+      const updated = await updateSharedList({ ...target, items: nextItems });
+      setSharedLists((prev) => prev.map((l) => (l.id === listId ? updated : l)));
+    },
+    [sharedLists]
+  );
+
+  const handleDeleteSharedList = useCallback(
+    async (listId: string) => {
+      if (!authUser) return;
+      await deleteSharedList(authUser.uid, listId);
+      setSharedLists((prev) => prev.filter((l) => l.id !== listId));
+    },
+    [authUser]
+  );
+
   const handleSignOut = useCallback(async () => {
     await signOutUser();
     setPlayerSession(null);
@@ -707,14 +786,34 @@ export function CatalogApp() {
                             </div>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() => setEditingQuizStep("overview")}
-                            className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-full bg-white/8 px-3.5 py-1.5 text-xs font-bold text-[#f5c518] ring-1 ring-[#f5c518]/30 transition hover:bg-[#f5c518] hover:text-[#09090d]"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                            <span>{t.forYou.editDna}</span>
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setShowDecider(true)}
+                              className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-full bg-[#f5c518] px-3.5 py-1.5 text-xs font-extrabold text-[#09090d] shadow-md shadow-[#f5c518]/25 transition hover:bg-[#ffcf2e]"
+                            >
+                              <Dices className="h-3.5 w-3.5" />
+                              <span>{t.forYou.deciderCta}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleTabChange("match")}
+                              className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-bold text-white ring-1 ring-white/15 transition hover:bg-white/18"
+                            >
+                              <Users className="h-3.5 w-3.5 text-[#f5c518]" />
+                              <span>{t.nav.match}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setEditingQuizStep("overview")}
+                              className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-full bg-white/8 px-3.5 py-1.5 text-xs font-bold text-[#f5c518] ring-1 ring-[#f5c518]/30 transition hover:bg-[#f5c518] hover:text-[#09090d]"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              <span>{t.forYou.editDna}</span>
+                            </button>
+                          </div>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
@@ -827,10 +926,26 @@ export function CatalogApp() {
                 isInWatchlist={isInWatchlist}
                 onChangeMood={handleChangeMood}
                 onEditStep={(step) => setEditingQuizStep(step)}
+                onOpenShareCard={() => setShowShareCard(true)}
+                onOpenDecider={() => setShowDecider(true)}
+                onOpenMatch={() => handleTabChange("match")}
                 onSelect={openModal}
                 onPlayTrailer={(item) => openTrailerPlayer(item)}
                 onToggleWatchlist={toggleWatchlist}
                 onSignOut={handleSignOut}
+              />
+            )}
+
+            {activeTab === "match" && (
+              <MatchRoomView
+                user={authUser}
+                displayName={displayName}
+                defaultMood={userProfile.mood}
+                initialJoinCode={matchInviteCode}
+                lang={lang}
+                kidsMode={kidsMode}
+                onWatchTrailer={(item) => openTrailerPlayer(item)}
+                onOpenDetail={openModal}
               />
             )}
 
@@ -852,11 +967,15 @@ export function CatalogApp() {
             {activeTab === "watchlist" && (
               <MyListView
                 items={watchlist}
+                sharedLists={sharedLists}
                 lang={lang}
                 isInWatchlist={isInWatchlist}
                 onSelect={openModal}
                 onPlayTrailer={(item) => openTrailerPlayer(item)}
                 onToggleWatchlist={toggleWatchlist}
+                onCreateList={handleCreateSharedList}
+                onRemoveFromList={handleToggleItemInSharedList}
+                onDeleteList={handleDeleteSharedList}
                 onClearAll={() => {
                   setWatchlist([]);
                   if (authUser && userProfile) {
@@ -916,9 +1035,35 @@ export function CatalogApp() {
           lang={lang}
           isInWatchlist={isInWatchlist}
           onToggleWatchlist={toggleWatchlist}
+          sharedLists={sharedLists}
+          onToggleInSharedList={(listId, item) => void handleToggleItemInSharedList(listId, item)}
           onOpenPlayer={openTrailerPlayer}
           onSelectRelated={openModal}
           onClose={() => setModalTitle(null)}
+        />
+      )}
+
+      {/* Quick Decider Modal ("¿Qué vemos hoy?") */}
+      {showDecider && (
+        <TonightDeciderModal
+          profile={userProfile}
+          lang={lang}
+          kidsMode={kidsMode}
+          isInWatchlist={isInWatchlist}
+          onToggleWatchlist={toggleWatchlist}
+          onWatchTrailer={(item) => openTrailerPlayer(item)}
+          onOpenDetail={openModal}
+          onClose={() => setShowDecider(false)}
+        />
+      )}
+
+      {/* Shareable Cinephile DNA 9:16 Story Card Modal */}
+      {showShareCard && (
+        <ArchetypeShareModal
+          displayName={displayName}
+          profile={userProfile}
+          lang={lang}
+          onClose={() => setShowShareCard(false)}
         />
       )}
     </div>

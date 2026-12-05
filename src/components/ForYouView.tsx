@@ -3,12 +3,15 @@
 import {
   Check,
   Cloud,
+  Dices,
   Flame,
   Heart,
   LogOut,
   Pencil,
+  Share2,
   Sparkles,
   UserCheck,
+  Users,
 } from "lucide-react";
 import { UI_TEXT } from "@/lib/i18n";
 import {
@@ -35,6 +38,9 @@ interface ForYouViewProps {
   isInWatchlist: (item: CatalogItem) => boolean;
   onChangeMood: (mood: MoodId) => void;
   onEditStep: (step: "overview" | 1 | 2 | 3 | 4) => void;
+  onOpenShareCard: () => void;
+  onOpenDecider: () => void;
+  onOpenMatch: () => void;
   onSelect: (item: CatalogItem) => void;
   onPlayTrailer: (item: CatalogItem) => void;
   onToggleWatchlist: (item: CatalogItem) => void;
@@ -50,6 +56,9 @@ export function ForYouView({
   isInWatchlist,
   onChangeMood,
   onEditStep,
+  onOpenShareCard,
+  onOpenDecider,
+  onOpenMatch,
   onSelect,
   onPlayTrailer,
   onToggleWatchlist,
@@ -153,6 +162,36 @@ export function ForYouView({
           <p className="relative z-10 mt-4 text-sm leading-relaxed text-white/75">
             “{lang === "es" ? archetype.quoteEs : archetype.quoteEn}”
           </p>
+
+          {/* Action Buttons: Share Archetype Card + Tonight Decider + Match Mode */}
+          <div className="relative z-10 mt-5 flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onOpenShareCard}
+              className="inline-flex items-center gap-2 rounded-full bg-[#f5c518] px-4 py-2 text-xs font-extrabold text-[#09090d] shadow-md shadow-[#f5c518]/30 transition hover:bg-[#ffcf2e]"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              <span>{t.forYou.shareDna}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenDecider}
+              className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-xs font-bold text-white ring-1 ring-white/15 transition hover:bg-white/18"
+            >
+              <Dices className="h-3.5 w-3.5 text-[#f5c518]" />
+              <span>{t.forYou.deciderCta}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenMatch}
+              className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-xs font-bold text-white ring-1 ring-white/15 transition hover:bg-white/18"
+            >
+              <Users className="h-3.5 w-3.5 text-[#f5c518]" />
+              <span>{t.nav.match}</span>
+            </button>
+          </div>
 
           {/* 1-Click Mood Switcher */}
           <div className="relative z-10 mt-6 space-y-3 border-t border-white/10 pt-5">

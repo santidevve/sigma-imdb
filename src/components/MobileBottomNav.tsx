@@ -1,6 +1,6 @@
 "use client";
 
-import { Bookmark, Film, Heart, Home, Tv } from "lucide-react";
+import { Bookmark, Film, Heart, Home, Users } from "lucide-react";
 import { UI_TEXT } from "@/lib/i18n";
 import type { LanguageCode, NavTab } from "@/lib/types";
 
@@ -22,8 +22,8 @@ export function MobileBottomNav({
   const items: { id: NavTab; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: "home", label: t.nav.home, icon: <Home className="h-5 w-5" /> },
     { id: "foryou", label: t.nav.foryou, icon: <Heart className="h-5 w-5" /> },
+    { id: "match", label: t.nav.match, icon: <Users className="h-5 w-5" /> },
     { id: "movie", label: t.nav.movie, icon: <Film className="h-5 w-5" /> },
-    { id: "tv", label: t.nav.tv, icon: <Tv className="h-5 w-5" /> },
     {
       id: "watchlist",
       label: t.nav.watchlist,

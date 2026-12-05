@@ -12,6 +12,7 @@ import {
   Sparkles,
   Star,
   Tv,
+  Users,
   X,
 } from "lucide-react";
 import { UI_TEXT } from "@/lib/i18n";
@@ -105,6 +106,7 @@ export function Navbar({
   const navItems: { id: NavTab; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: "home", label: t.nav.home, icon: <Home className="h-4 w-4" /> },
     { id: "foryou", label: t.nav.foryou, icon: <Heart className="h-4 w-4" /> },
+    { id: "match", label: t.nav.match, icon: <Users className="h-4 w-4" /> },
     { id: "movie", label: t.nav.movie, icon: <Film className="h-4 w-4" /> },
     { id: "tv", label: t.nav.tv, icon: <Tv className="h-4 w-4" /> },
     {
@@ -151,7 +153,7 @@ export function Navbar({
                   key={item.id}
                   type="button"
                   onClick={() => onChangeTab(item.id)}
-                  className={`flex flex-shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition-all sm:px-3.5 sm:text-sm ${
+                  className={`flex flex-shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-semibold transition-all xl:px-3 xl:text-sm ${
                     active
                       ? "bg-[#f5c518] text-[#09090d] shadow-[0_0_20px_rgba(245,197,24,0.35)]"
                       : "text-white/75 hover:bg-white/10 hover:text-white"
@@ -215,7 +217,7 @@ export function Navbar({
                     setOpenDropdown(true);
                   }}
                   placeholder={t.nav.searchPlaceholder}
-                  className="w-28 bg-transparent text-xs text-white placeholder:text-white/45 focus:outline-none sm:w-44 md:w-52 sm:text-sm"
+                  className="w-24 bg-transparent text-xs text-white placeholder:text-white/45 focus:outline-none sm:w-32 xl:w-44 sm:text-sm"
                 />
                 {query && (
                   <button
