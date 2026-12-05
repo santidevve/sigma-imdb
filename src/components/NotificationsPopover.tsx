@@ -138,7 +138,7 @@ export function NotificationsPopover({
       </button>
 
       {open && (
-        <div className="glass-panel absolute right-0 top-12 z-50 w-[320px] overflow-hidden rounded-2xl shadow-2xl ring-1 ring-white/15 sm:w-[370px]">
+        <div className="glass-panel absolute right-0 top-12 z-50 w-[min(360px,calc(100vw-1.5rem))] overflow-hidden rounded-2xl shadow-2xl ring-1 ring-white/15 sm:w-[370px]">
           {/* Header */}
           <div className="border-b border-white/10 px-4 py-3.5">
             <div className="flex items-center justify-between gap-2">

@@ -7,6 +7,7 @@ import {
   checkDueReleaseReminders,
   normalizeReleaseDate,
 } from "../notifications";
+import { isAllowedWebPushEndpoint } from "../server-push";
 import { computeYearInCinemaStats } from "../stats";
 import type { ReleaseReminder, UserProfile } from "../types";
 
@@ -283,6 +284,46 @@ test("checkDueReleaseReminders: filters past/today/next-24h unnotified reminders
   );
   assert.equal(normalizeReleaseDate("2026-12-25"), "2026-12-25");
   assert.match(normalizeReleaseDate(""), /^\d{4}-\d{2}-\d{2}$/);
+});
+
+test("generateFriendQuizQuestions: single trait 'new_releases' with 0 favorites produces distinct q-trait and q-trait-2 answers", () => {
+  const profile = makeBaseProfile({
+    favoriteTitles: [],
+    watchedHistory: [],
+    traits: ["new_releases"],
+  });
+  const questions = generateFriendQuizQuestions(profile, "Ana", "es", () => 0.25);
+  assert.equal(questions.length, 5);
+  const t1 = questions.find((q) => q.id === "q-trait");
+  const t2 = questions.find((q) => q.id === "q-trait-2");
+  assert.ok(t1 && t2);
+  assert.notEqual(
+    t1.options[t1.correctIndex]?.label,
+    t2.options[t2.correctIndex]?.label,
+    "Fallback second trait question must not duplicate first trait answer"
+  );
+});
+
+test("isAllowedWebPushEndpoint: accepts valid HTTPS push endpoints and rejects SSRF targets", () => {
+  assert.equal(
+    isAllowedWebPushEndpoint("https://fcm.googleapis.com/fcm/send/abc123"),
+    true
+  );
+  assert.equal(
+    isAllowedWebPushEndpoint("https://web.push.apple.com/Q123456"),
+    true
+  );
+  assert.equal(
+    isAllowedWebPushEndpoint("https://updates.push.services.mozilla.com/wpush/v2/xyz"),
+    true
+  );
+  assert.equal(isAllowedWebPushEndpoint("http://fcm.googleapis.com/fcm/send/abc"), false);
+  assert.equal(isAllowedWebPushEndpoint("https://localhost/hook"), false);
+  assert.equal(isAllowedWebPushEndpoint("https://127.0.0.1/hook"), false);
+  assert.equal(isAllowedWebPushEndpoint("https://169.254.169.254/latest/meta-data"), false);
+  assert.equal(isAllowedWebPushEndpoint("https://internal.local/push"), false);
+  assert.equal(isAllowedWebPushEndpoint("https://example.com:8443/hook"), false);
+  assert.equal(isAllowedWebPushEndpoint("not-a-url"), false);
 });
 
 console.log(`All ${passed} tests passed!`);

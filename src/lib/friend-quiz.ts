@@ -319,10 +319,17 @@ export function generateFriendQuizQuestions(
     });
   }
 
-  // Still under 5? Add second trait or classic cinema question
+  // Still under 5? Add second trait distinct from Q4's correctTrait
   if (questions.length < 5) {
     const secondTrait =
-      PERSONALITY_TRAITS.find((t) => t.id === pickedTraitIds[1]) ?? PERSONALITY_TRAITS[3];
+      PERSONALITY_TRAITS.find(
+        (t) => t.id === pickedTraitIds[1] && t.id !== correctTrait.id
+      ) ??
+      PERSONALITY_TRAITS.find(
+        (t) => t.id !== correctTrait.id && t.id === "new_releases"
+      ) ??
+      PERSONALITY_TRAITS.find((t) => t.id !== correctTrait.id) ??
+      PERSONALITY_TRAITS[0];
     const dist = pickRandomDistinct(
       PERSONALITY_TRAITS.filter((t) => t.id !== secondTrait.id),
       3,

@@ -424,22 +424,20 @@ export function CatalogApp() {
 
   const toggleWatchlist = useCallback(
     (item: CatalogItem) => {
-      setWatchlist((prev) => {
-        const exists = prev.some((w) => w.id === item.id && w.mediaType === item.mediaType);
-        const next = exists
-          ? prev.filter((w) => !(w.id === item.id && w.mediaType === item.mediaType))
-          : [item, ...prev];
-        if (authUser && userProfile) {
-          void saveUserProfile(authUser.uid, {
-            ...userProfile,
-            watchlist: next,
-            updatedAt: Date.now(),
-          });
-        }
-        return next;
-      });
+      const exists = watchlist.some((w) => w.id === item.id && w.mediaType === item.mediaType);
+      const next = exists
+        ? watchlist.filter((w) => !(w.id === item.id && w.mediaType === item.mediaType))
+        : [item, ...watchlist];
+      setWatchlist(next);
+      if (authUser && userProfile) {
+        persistProfileUpdate({
+          ...userProfile,
+          watchlist: next,
+          updatedAt: Date.now(),
+        });
+      }
     },
-    [authUser, userProfile]
+    [watchlist, authUser, userProfile, persistProfileUpdate]
   );
 
   const openModal = useCallback((item: CatalogItem) => {
@@ -460,23 +458,21 @@ export function CatalogApp() {
           preloadedDetail?.trailerKey ?? preloadedDetail?.videos?.[0]?.key ?? null,
         minimized: false,
       });
-      setRecentTrailers((prev) => {
-        const filtered = prev.filter(
-          (r) => !(r.id === item.id && r.mediaType === item.mediaType)
-        );
-        const next = [item, ...filtered].slice(0, 12);
-        if (authUser && userProfile) {
-          void saveUserProfile(authUser.uid, {
-            ...userProfile,
-            recentTrailers: next,
-            updatedAt: Date.now(),
-          });
-        }
-        return next;
-      });
+      const filtered = recentTrailers.filter(
+        (r) => !(r.id === item.id && r.mediaType === item.mediaType)
+      );
+      const next = [item, ...filtered].slice(0, 12);
+      setRecentTrailers(next);
+      if (authUser && userProfile) {
+        persistProfileUpdate({
+          ...userProfile,
+          recentTrailers: next,
+          updatedAt: Date.now(),
+        });
+      }
       window.scrollTo({ top: 0, behavior: "smooth" });
     },
-    [lang, authUser, userProfile]
+    [lang, recentTrailers, authUser, userProfile, persistProfileUpdate]
   );
 
   const minimizePlayer = useCallback(() => {
@@ -685,6 +681,9 @@ export function CatalogApp() {
           ? detail.genres.map((g) => g.id)
           : item.genreIds ?? [];
 
+      const resolvedUserRating = userRating ?? existing?.userRating;
+      const resolvedDirector = detail?.director?.trim() || existing?.director?.trim();
+
       const entry: WatchedEntry = {
         id: item.id,
         mediaType: item.mediaType,
@@ -692,11 +691,11 @@ export function CatalogApp() {
         posterUrl: detail?.posterUrl ?? item.posterUrl,
         releaseYear: detail?.releaseYear ?? item.releaseYear,
         rating: detail?.rating ?? item.rating,
-        userRating: userRating ?? existing?.userRating,
         runtime: resolvedRuntime,
-        director: detail?.director ?? existing?.director,
         genreIds: resolvedGenreIds,
         watchedAt: existing?.watchedAt ?? Date.now(),
+        ...(typeof resolvedUserRating === "number" ? { userRating: resolvedUserRating } : {}),
+        ...(resolvedDirector ? { director: resolvedDirector } : {}),
       };
 
       const nextHistory = [
@@ -775,7 +774,11 @@ export function CatalogApp() {
         releaseReminders: next,
         updatedAt: Date.now(),
       });
-      void upsertPushReminder(authUser.uid, reminder, lang);
+      // Avoid racing concurrent Firestore writes when reminder is already due
+      // (the due-reminder effect immediately marks it notified and syncs it).
+      if (checkDueReleaseReminders([reminder]).length === 0) {
+        void upsertPushReminder(authUser.uid, reminder, lang);
+      }
     },
     [userProfile, authUser, lang, persistProfileUpdate]
   );
@@ -855,15 +858,15 @@ export function CatalogApp() {
       return "failed";
     }
 
-    // Attempt real server-originated VAPID Web Push first
+    // Attempt real server-originated VAPID Web Push first via Firestore-stored subscription
     if (authUser) {
       let sub = await getActiveBrowserPushSubscription();
       if (!sub) {
         sub = await subscribeBrowserToWebPush();
-        if (sub) {
-          await savePushSubscription(authUser.uid, sub, lang).catch(() => {});
-          setServerPushActive(true);
-        }
+      }
+      if (sub) {
+        await savePushSubscription(authUser.uid, sub, lang).catch(() => {});
+        setServerPushActive(true);
       }
       const idToken = await getCurrentUserIdToken();
       if (idToken && sub) {
@@ -874,7 +877,7 @@ export function CatalogApp() {
               "Content-Type": "application/json",
               Authorization: `Bearer ${idToken}`,
             },
-            body: JSON.stringify({ lang, subscription: sub }),
+            body: JSON.stringify({ lang }),
           });
           if (res.ok) {
             return "server";
@@ -1423,7 +1426,7 @@ export function CatalogApp() {
                 onClearAll={() => {
                   setWatchlist([]);
                   if (authUser && userProfile) {
-                    void saveUserProfile(authUser.uid, {
+                    persistProfileUpdate({
                       ...userProfile,
                       watchlist: [],
                       updatedAt: Date.now(),

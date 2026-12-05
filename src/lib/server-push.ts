@@ -180,6 +180,27 @@ function firestoreBaseUrl(projectId: string): string {
   return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents`;
 }
 
+export function isAllowedWebPushEndpoint(endpoint: string): boolean {
+  try {
+    const parsed = new URL(endpoint);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.port && parsed.port !== "443") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal") ||
+      /^\d{1,3}(\.\d{1,3}){3}$/.test(host) ||
+      host.includes(":")
+    ) {
+      return false;
+    }
+    return host.includes(".");
+  } catch {
+    return false;
+  }
+}
+
 export async function getPushSubscriptionForUid(
   uid: string
 ): Promise<PushSubscriptionRecord | null> {
@@ -192,7 +213,9 @@ export async function getPushSubscriptionForUid(
     cache: "no-store",
   });
   if (res.status === 404) return null;
-  if (!res.ok) return null;
+  if (!res.ok) {
+    throw new Error(`FIRESTORE_SUB_READ_FAILED_${res.status}`);
+  }
 
   const doc = (await res.json()) as FirestoreDocument;
   const f = doc.fields;
@@ -267,6 +290,9 @@ export async function sendWebPushRaw(
   subscription: { endpoint: string; p256dh: string; auth: string },
   payload: WebPushPayload
 ): Promise<{ ok: boolean; statusCode?: number; expired?: boolean }> {
+  if (!isAllowedWebPushEndpoint(subscription.endpoint)) {
+    return { ok: false, statusCode: 400, expired: false };
+  }
   ensureVapidConfigured();
   try {
     await webpush.sendNotification(
@@ -301,7 +327,12 @@ export async function sendWebPushToUid(
   uid: string,
   payloadFactory: (lang: LanguageCode) => WebPushPayload
 ): Promise<{ sent: boolean; reason: string }> {
-  const sub = await getPushSubscriptionForUid(uid);
+  let sub: PushSubscriptionRecord | null;
+  try {
+    sub = await getPushSubscriptionForUid(uid);
+  } catch {
+    return { sent: false, reason: "firestore_error" };
+  }
   if (!sub) {
     return { sent: false, reason: "no_subscription" };
   }
@@ -376,14 +407,14 @@ export async function listPendingPushReminders(): Promise<PushReminderRecord[]> 
   return reminders;
 }
 
-async function markPushReminderNotifiedServer(reminderId: string): Promise<void> {
+async function markPushReminderNotifiedServer(reminderId: string): Promise<boolean> {
   const { projectId } = getFirebaseConfig();
   const token = await getPushWorkerIdToken();
   const url = `${firestoreBaseUrl(projectId)}/pushReminders/${encodeURIComponent(
     reminderId
   )}?updateMask.fieldPaths=notified&updateMask.fieldPaths=updatedAt`;
 
-  await fetch(url, {
+  const res = await fetch(url, {
     method: "PATCH",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -397,6 +428,7 @@ async function markPushReminderNotifiedServer(reminderId: string): Promise<void>
     }),
     cache: "no-store",
   });
+  return res.ok;
 }
 
 export async function processDueReleaseReminders(now: Date = new Date()): Promise<{
@@ -445,8 +477,8 @@ export async function processDueReleaseReminders(now: Date = new Date()): Promis
       pushResult.reason === "no_subscription" ||
       pushResult.reason === "subscription_expired_pruned"
     ) {
-      await markPushReminderNotifiedServer(reminder.id);
-      marked += 1;
+      const ok = await markPushReminderNotifiedServer(reminder.id);
+      if (ok) marked += 1;
     }
   }
 

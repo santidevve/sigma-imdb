@@ -345,27 +345,15 @@ service cloud.firestore {
         isValidNonNegativeNumber(data.updatedAt);
     }
 
-    function isValidQuizOption(opt) {
-      return opt is map &&
-        opt.keys().hasOnly(['label', 'sublabel', 'posterUrl']) &&
-        ('label' in opt) && isValidString(opt.label, 1, 120) &&
-        isValidOptionalString(opt, 'sublabel', 0, 60) &&
-        isValidOptionalString(opt, 'posterUrl', 0, 500);
-    }
-
     function isValidQuizQuestion(q) {
-      let allowedKinds = ['archetype', 'mood', 'favorite', 'trait', 'genre'];
       return q is map &&
         q.keys().hasOnly(['id', 'kind', 'prompt', 'options', 'correctIndex']) &&
         q.keys().hasAll(['id', 'kind', 'prompt', 'options', 'correctIndex']) &&
-        isValidString(q.id, 1, 40) &&
-        q.kind is string && q.kind in allowedKinds &&
-        isValidString(q.prompt, 1, 200) &&
+        q.id is string && q.id.size() >= 1 && q.id.size() <= 40 &&
+        q.kind in ['archetype', 'mood', 'favorite', 'trait', 'genre'] &&
+        q.prompt is string && q.prompt.size() >= 1 && q.prompt.size() <= 200 &&
         q.options is list && q.options.size() >= 2 && q.options.size() <= 4 &&
-        isValidQuizOption(q.options[0]) &&
-        isValidQuizOption(q.options[1]) &&
-        (q.options.size() < 3 || isValidQuizOption(q.options[2])) &&
-        (q.options.size() < 4 || isValidQuizOption(q.options[3])) &&
+        q.options[0] is map && q.options[0].label is string &&
         q.correctIndex is int && q.correctIndex >= 0 && q.correctIndex < q.options.size();
     }
 
@@ -590,7 +578,8 @@ service cloud.firestore {
 
     match /friendQuizzes/{quizId} {
       // Anyone with the quizId may fetch a quiz to play on /quiz/{quizId} (no PII stored).
-      allow get: if resource != null;
+      // Allowing get cleanly returns exists() == false for missing IDs without PERMISSION_DENIED noise.
+      allow get: if true;
 
       // Owners may list only their own quizzes (where('ownerId', '==', uid)).
       allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;

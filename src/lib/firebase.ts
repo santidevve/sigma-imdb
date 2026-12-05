@@ -188,8 +188,28 @@ export async function loadUserProfile(uid: string): Promise<UserProfile | null> 
   }
 }
 
+/**
+ * Recursively strips `undefined` properties from objects and arrays so
+ * Cloud Firestore `setDoc` never rejects documents containing optional fields.
+ */
+function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefined(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefined(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
 export async function saveUserProfile(uid: string, profile: UserProfile): Promise<void> {
-  const payload: UserProfile = {
+  const payload: UserProfile = stripUndefined({
     displayName: (profile.displayName || "").slice(0, 100),
     mood: profile.mood,
     traits: (profile.traits || []).slice(0, 5),
@@ -203,7 +223,7 @@ export async function saveUserProfile(uid: string, profile: UserProfile): Promis
     lang: profile.lang ?? "es",
     kidsMode: Boolean(profile.kidsMode),
     updatedAt: Date.now(),
-  };
+  });
 
   writeLocalProfile(uid, payload);
 
@@ -518,20 +538,24 @@ function writeLocalQuizzes(uid: string, quizzes: FriendQuiz[]): void {
 }
 
 function sanitizeQuizQuestions(questions: FriendQuizQuestion[]): FriendQuizQuestion[] {
-  return questions.slice(0, 5).map((q, idx) => ({
-    id: (q.id || `q-${idx + 1}`).slice(0, 40),
-    kind: q.kind,
-    prompt: q.prompt.trim().slice(0, 200),
-    options: q.options.slice(0, 4).map((opt) => {
+  return questions.slice(0, 5).map((q, idx) => {
+    const cleanOptions = q.options.slice(0, 4).map((opt) => {
       const clean: { label: string; sublabel?: string; posterUrl?: string } = {
-        label: opt.label.trim().slice(0, 120),
+        label: opt.label.trim().slice(0, 120) || "Option",
       };
       if (opt.sublabel) clean.sublabel = opt.sublabel.trim().slice(0, 60);
       if (opt.posterUrl) clean.posterUrl = opt.posterUrl.trim().slice(0, 500);
       return clean;
-    }),
-    correctIndex: Math.max(0, Math.min(3, Math.floor(q.correctIndex))),
-  }));
+    });
+    const maxIdx = Math.max(0, cleanOptions.length - 1);
+    return {
+      id: (q.id || `q-${idx + 1}`).slice(0, 40),
+      kind: q.kind,
+      prompt: q.prompt.trim().slice(0, 200),
+      options: cleanOptions,
+      correctIndex: Math.max(0, Math.min(maxIdx, Math.floor(q.correctIndex))),
+    };
+  });
 }
 
 export async function createOrUpdateFriendQuiz(

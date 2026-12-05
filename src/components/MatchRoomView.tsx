@@ -81,6 +81,24 @@ export function MatchRoomView({
   const prevMatchCountRef = useRef(0);
   const prevGuestUidRef = useRef<string | null>(null);
 
+  // Sync incoming invite code changes (e.g., clicking a Match alert while Match tab is open)
+  useEffect(() => {
+    if (!initialJoinCode) return;
+    const normalized = initialJoinCode.trim().toUpperCase();
+    if (normalized.length < 4) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      setJoinCodeInput(normalized);
+      if (!room) {
+        setLobbyTab("join");
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [initialJoinCode, room]);
+
   const notifyServerMatchPush = async (body: {
     roomCode: string;
     event: "join" | "match";
@@ -224,7 +242,12 @@ export function MatchRoomView({
     setBusy(true);
     try {
       const joined = await joinMatchRoom(cleaned, user.uid, displayName);
-      prevMatchCountRef.current = 0;
+      const guestSet = new Set(joined.guestLikes);
+      const initialMatches = joined.deck.filter((item) => {
+        const key = `${item.mediaType}-${item.id}`;
+        return joined.hostLikes.includes(key) && guestSet.has(key);
+      }).length;
+      prevMatchCountRef.current = initialMatches;
       prevGuestUidRef.current = joined.guestUid;
       setRoom(joined);
       setActiveCode(joined.code);
@@ -289,11 +312,12 @@ export function MatchRoomView({
   const handleSwipe = async (liked: boolean) => {
     if (!room || !currentCard) return;
     const key = `${currentCard.mediaType}-${currentCard.id}`;
-    const partnerLikes = isHost ? room.guestLikes : room.hostLikes;
-    const createsMutualMatch = liked && partnerLikes.includes(key);
+    const hasPartner = Boolean(room.guestUid);
     setDragX(0);
     await recordMatchSwipe(room, user.uid, key, liked);
-    if (createsMutualMatch) {
+    // Let the server authoritatively verify mutual-match state in Firestore
+    // (eliminates simultaneous-swipe race conditions between host & guest).
+    if (liked && hasPartner) {
       void notifyServerMatchPush({
         roomCode: room.code,
         event: "match",

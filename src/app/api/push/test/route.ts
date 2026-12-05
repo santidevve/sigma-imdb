@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import {
   isServerWebPushConfigured,
-  sendWebPushRaw,
   sendWebPushToUid,
   verifyFirebaseIdToken,
 } from "@/lib/server-push";
@@ -21,10 +20,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: "UNAUTHORIZED" }, { status: 401 });
   }
 
-  let body: {
-    lang?: "es" | "en";
-    subscription?: { endpoint: string; p256dh: string; auth: string };
-  } = {};
+  let body: { lang?: "es" | "en" } = {};
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -42,19 +38,13 @@ export async function POST(request: Request) {
     tag: "sigmaimdb-test-push",
   };
 
-  if (
-    body.subscription?.endpoint &&
-    body.subscription?.p256dh &&
-    body.subscription?.auth &&
-    body.subscription.endpoint.startsWith("https://")
-  ) {
-    const res = await sendWebPushRaw(body.subscription, payload);
-    return NextResponse.json({ ok: res.ok, expired: Boolean(res.expired) }, { status: res.ok ? 200 : 502 });
-  }
-
+  // Always dispatch strictly to the caller's own verified subscription stored in Firestore
+  // (prevents SSRF / arbitrary endpoint relay abuse).
   const result = await sendWebPushToUid(caller.uid, () => payload);
-  return NextResponse.json(
-    { ok: result.sent, reason: result.reason },
-    { status: result.sent ? 200 : 404 }
-  );
+  const status = result.sent
+    ? 200
+    : result.reason === "no_subscription" || result.reason === "subscription_expired_pruned"
+      ? 404
+      : 502;
+  return NextResponse.json({ ok: result.sent, reason: result.reason }, { status });
 }

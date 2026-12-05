@@ -39,6 +39,7 @@ export function FriendQuizPlayView({ quizId }: FriendQuizPlayViewProps) {
   const [attempts, setAttempts] = useState<FriendQuizAttempt[]>([]);
   const [myAttemptId, setMyAttemptId] = useState<string | null>(null);
   const [savingScore, setSavingScore] = useState(false);
+  const [saveError, setSaveError] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const t = UI_TEXT[lang];
@@ -93,6 +94,7 @@ export function FriendQuizPlayView({ quizId }: FriendQuizPlayViewProps) {
 
     setStage("result");
     setSavingScore(true);
+    setSaveError(false);
     try {
       const saved = await submitFriendQuizAttempt(quiz.id, {
         friendName: friendName.trim(),
@@ -106,6 +108,8 @@ export function FriendQuizPlayView({ quizId }: FriendQuizPlayViewProps) {
           ? updatedBoard
           : [saved, ...attempts].sort((a, b) => b.percentage - a.percentage)
       );
+    } catch {
+      setSaveError(true);
     } finally {
       setSavingScore(false);
     }
@@ -408,8 +412,18 @@ export function FriendQuizPlayView({ quizId }: FriendQuizPlayViewProps) {
                   </p>
                 </div>
 
-                <p className="text-[11px] font-semibold text-emerald-300">
-                  {savingScore ? t.friendQuiz.savingScore : t.friendQuiz.savedToBoard}
+                <p
+                  className={`text-[11px] font-semibold ${
+                    saveError ? "text-amber-300" : "text-emerald-300"
+                  }`}
+                >
+                  {savingScore
+                    ? t.friendQuiz.savingScore
+                    : saveError
+                      ? lang === "es"
+                        ? "No se pudo guardar en el ranking (sin conexión)."
+                        : "Could not save score to leaderboard (offline)."
+                      : t.friendQuiz.savedToBoard}
                 </p>
 
                 <div className="flex flex-wrap items-center justify-center gap-3 pt-2">

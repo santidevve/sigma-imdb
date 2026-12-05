@@ -46,6 +46,7 @@ export function FriendQuizCreatorModal({
   const [quiz, setQuiz] = useState<FriendQuiz | null>(null);
   const [attempts, setAttempts] = useState<FriendQuizAttempt[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [regenerating, setRegenerating] = useState(false);
   const [refreshingBoard, setRefreshingBoard] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -68,6 +69,29 @@ export function FriendQuizCreatorModal({
     [displayName, lang, profile, user.uid]
   );
 
+  const loadOrCreateQuiz = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const existingList = await getUserFriendQuizzes(user.uid);
+      let activeQuiz = existingList[0] ?? null;
+      if (!activeQuiz) {
+        activeQuiz = await buildAndSaveQuiz();
+      }
+      setQuiz(activeQuiz);
+      const board = await getFriendQuizAttempts(activeQuiz.id);
+      setAttempts(board);
+    } catch {
+      setLoadError(
+        lang === "es"
+          ? "No pudimos generar tu quiz en este momento. Intenta de nuevo."
+          : "Could not create your quiz right now. Please try again."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [buildAndSaveQuiz, lang, user.uid]);
+
   useEffect(() => {
     let active = true;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -76,23 +100,8 @@ export function FriendQuizCreatorModal({
     document.body.style.overflow = "hidden";
     window.addEventListener("keydown", onKeyDown);
 
-    Promise.resolve().then(async () => {
-      try {
-        const existingList = await getUserFriendQuizzes(user.uid);
-        if (!active) return;
-
-        let activeQuiz = existingList[0] ?? null;
-        if (!activeQuiz) {
-          activeQuiz = await buildAndSaveQuiz();
-        }
-        if (!active) return;
-        setQuiz(activeQuiz);
-
-        const board = await getFriendQuizAttempts(activeQuiz.id);
-        if (active) setAttempts(board);
-      } finally {
-        if (active) setLoading(false);
-      }
+    Promise.resolve().then(() => {
+      if (active) void loadOrCreateQuiz();
     });
 
     return () => {
@@ -100,14 +109,21 @@ export function FriendQuizCreatorModal({
       document.body.style.overflow = "";
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [buildAndSaveQuiz, onClose, user.uid]);
+  }, [loadOrCreateQuiz, onClose]);
 
   const handleRegenerate = async () => {
     if (!quiz) return;
     setRegenerating(true);
+    setLoadError(null);
     try {
       const updated = await buildAndSaveQuiz(quiz.id, quiz.createdAt);
       setQuiz(updated);
+    } catch {
+      setLoadError(
+        lang === "es"
+          ? "No pudimos actualizar las preguntas. Intenta de nuevo."
+          : "Could not refresh quiz questions. Please try again."
+      );
     } finally {
       setRegenerating(false);
     }
@@ -193,13 +209,35 @@ export function FriendQuizCreatorModal({
           </p>
         </div>
 
-        {loading || !quiz ? (
+        {loading ? (
           <div className="flex flex-col items-center justify-center gap-3 py-16 text-xs text-white/60">
             <div className="h-9 w-9 animate-spin rounded-full border-2 border-[#f5c518]/25 border-t-[#f5c518]" />
             <span>{t.friendQuiz.generating}</span>
           </div>
+        ) : !quiz ? (
+          <div className="flex flex-col items-center justify-center gap-4 py-14 text-center">
+            <p className="max-w-sm text-xs font-semibold text-red-300">
+              {loadError ??
+                (lang === "es"
+                  ? "No pudimos cargar tu quiz."
+                  : "Could not load your quiz.")}
+            </p>
+            <button
+              type="button"
+              onClick={() => void loadOrCreateQuiz()}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#f5c518] px-5 py-2 text-xs font-extrabold text-[#09090d]"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>{lang === "es" ? "Reintentar" : "Retry"}</span>
+            </button>
+          </div>
         ) : (
           <div className="mt-6 space-y-6">
+            {loadError && (
+              <p className="rounded-xl bg-red-500/15 px-4 py-2.5 text-xs font-semibold text-red-300 ring-1 ring-red-400/30">
+                {loadError}
+              </p>
+            )}
             {/* Shareable Link Card */}
             <div className="rounded-2xl bg-[#f5c518]/10 p-4 ring-1 ring-[#f5c518]/35">
               <p className="truncate font-mono text-xs font-bold text-[#f5c518]">
