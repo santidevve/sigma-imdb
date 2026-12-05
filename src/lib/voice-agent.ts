@@ -238,7 +238,7 @@ function hasNegatedKeyword(norm: string, keyword: string, isRawPattern = false):
   const filler =
     "(?:ver|quiero|quisiera|tengo|me gusta|me gustan|que sea|que tenga|que sean|sea|sean|tenga|peliculas?|series?|algo|de|en|el|la|los|las|un|una|nada|demasiad[oa]|muy|tan|too|want|like|have|be|any|a|an|the|movies?|shows?|films?)";
   const directNegation = new RegExp(
-    `\\b(?:sin|no|ni|nada de|menos|evita|evitar|odiar|odio|without|not|nor|avoid|hate|skip|anything but|don'?t|dont|doesn'?t|never)\\s+(?:${filler}\\s+){0,4}${escaped}\\b`
+    `\\b(?:sin|no|ni|nada de|menos|evita|evitar|odiar|odio|olvidate|olvida|paso de|quita|without|not|nor|avoid|hate|skip|anything but|don'?t|dont|doesn'?t|never)\\s+(?:${filler}\\s+){0,4}${escaped}\\b`
   );
   if (directNegation.test(norm)) return true;
 
@@ -329,7 +329,7 @@ function extractReference(
   const cleanTrailing = (raw: string): string => {
     return raw
       .replace(
-        /(?:,\s*|\s+)(?:pero\b|y que\b|aunque\b|en netflix\b|en disney\b|en max\b|en hbo\b|en prime\b|en apple\b|en crunchyroll\b|en paramount\b|en mubi\b|en menos de\b|menos de\b|m[aá]s cort[oa]\b|m[aá]s larg[oa]\b|sin\s|ni\s|no\s|evitando\s|de los\s|en espa[nñ]ol\b|en ingl[eé]s\b|en coreano\b|en japon[eé]s\b|para ver\b|con mi\b|con amigos\b|en familia\b|en pareja\b|but\s|and\s|on netflix\b|on prime\b|on max\b|on disney\b|on apple\b|on hbo\b|under\s|less than\b|with no\s|without\s|not\s|avoid(?:ing)?\s).*$/i,
+        /(?:,\s*|\s+)(?:pero\b|y que\b|aunque\b|en netflix\b|en disney\b|en max\b|en hbo\b|en prime\b|en apple\b|en crunchyroll\b|en paramount\b|en mubi\b|en menos de\b|menos de\b|m[aá]s cort[oa]\b|m[aá]s larg[oa]\b|sin\s|ni\s|no\s|evitando\s|de los\s+(?:60|70|80|90|2000|2010)s?\b|en espa[nñ]ol\b|en ingl[eé]s\b|en coreano\b|en japon[eé]s\b|para ver\b|con mi\b|con amigos\b|en familia\b|en pareja\b|but\s|and\s+(?:not|no|without|under|less|short|shorter|fast|slow|on|in|from|with|make|give|please|something|also|nothing)\b|on netflix\b|on prime\b|on max\b|on disney\b|on apple\b|on hbo\b|under\s|less than\b|with no\s|without\s|not\s|avoid(?:ing)?\s).*$/i,
         ""
       )
       .replace(/[?!.,;:"'()]+$/g, "")
@@ -364,12 +364,27 @@ function extractReference(
     "misterio",
     "mystery",
     "romance",
+    "romantica",
+    "romantico",
     "amor",
+    "ciencia",
+    "ficcion",
     "ciencia ficcion",
     "sci fi",
     "scifi",
     "suspenso",
     "thriller",
+    "psicologico",
+    "psicologica",
+    "espacial",
+    "ligera",
+    "ligero",
+    "oscura",
+    "oscuro",
+    "marvel",
+    "pixar",
+    "ghibli",
+    "studio",
     "risa",
     "risas",
     "giros",
@@ -414,6 +429,7 @@ function extractReference(
     if (words.length > 4) return false;
     const normCand = normalizeForNlu(candidate);
     if (nonPersonWords.has(normCand)) return false;
+    if (normCand.split(/\s+/).some((tok) => nonPersonWords.has(tok))) return false;
     if (/^(mi|tu|su|mis|tus|sus|un|una|el|la|los|las|algo|esta|este|esa|ese|mucho|mucha|poco|poca|buen|buena|gran|mas|menos|my|your|the|a|an|some|good|great|fast|slow)\b/.test(normCand)) {
       return false;
     }
@@ -427,21 +443,6 @@ function extractReference(
     /(?:directed\s+by|starring|featuring|actor|actress|movies?\s+with|films?\s+with|movies?\s+by|films?\s+by)\s+([a-zA-ZÀ-ÿ0-9 .'-]{3,45})/i,
   ];
   for (const rx of personPatterns) {
-    const m = originalMessage.match(rx);
-    if (m?.[1]) {
-      const candidate = cleanTrailing(m[1]);
-      if (isValidPersonCandidate(candidate)) {
-        return { query: candidate, kind: "person" };
-      }
-    }
-  }
-
-  // Natural Spanish person phrasings with capitalized name: "películas de Christopher Nolan", "una película con Leonardo DiCaprio"
-  const capitalizedPersonPatterns = [
-    /(?:pel[ií]culas?\s+de|series?\s+de|algo\s+de|una\s+de)\s+([A-ZÀ-Ý][a-zA-ZÀ-ÿ'.-]+(?:\s+[A-ZÀ-Ý][a-zA-ZÀ-ÿ'.-]+){0,2})/,
-    /(?:pel[ií]cula|peli|serie|algo)\s+con\s+([A-ZÀ-Ý][a-zA-ZÀ-ÿ'.-]+(?:\s+[A-ZÀ-Ý][a-zA-ZÀ-ÿ'.-]+){1,2})/,
-  ];
-  for (const rx of capitalizedPersonPatterns) {
     const m = originalMessage.match(rx);
     if (m?.[1]) {
       const candidate = cleanTrailing(m[1]);
@@ -581,6 +582,22 @@ function extractReference(
     }
   }
 
+  // Heuristic Spanish person phrasings with capitalized name: "películas de Christopher Nolan", "una película con Leonardo DiCaprio"
+  // Checked AFTER explicit title similarity patterns so capitalized genres before "como <Title>" never hijack the title.
+  const capitalizedPersonPatterns = [
+    /(?:pel[ií]culas?\s+de|series?\s+de|algo\s+de|una\s+de)\s+([A-ZÀ-Ý][a-zA-ZÀ-ÿ'.-]+(?:\s+[A-ZÀ-Ý][a-zA-ZÀ-ÿ'.-]+){0,2})/,
+    /(?:pel[ií]cula|peli|serie|algo)\s+con\s+([A-ZÀ-Ý][a-zA-ZÀ-ÿ'.-]+(?:\s+[A-ZÀ-Ý][a-zA-ZÀ-ÿ'.-]+){1,2})/,
+  ];
+  for (const rx of capitalizedPersonPatterns) {
+    const m = originalMessage.match(rx);
+    if (m?.[1]) {
+      const candidate = cleanTrailing(m[1]);
+      if (isValidPersonCandidate(candidate)) {
+        return { query: candidate, kind: "person" };
+      }
+    }
+  }
+
   return null;
 }
 
@@ -633,6 +650,7 @@ export interface ParsedVoiceTurn {
   targetPick: CatalogItem | null;
   hadNewSignal: boolean;
   surpriseRequested: boolean;
+  explicitMediaType?: boolean;
 }
 
 export function parseVoiceTurn(
@@ -765,7 +783,7 @@ export function parseVoiceTurn(
   // Detect conversational pivot cues ("mejor...", "en cambio...", "cambia a...", "instead...", "actually...")
   // while avoiding superlative phrases like "la mejor película" / "el mejor thriller".
   const isPivotTurn =
-    /(?:^|\b(?:no|o|pero|pensandolo|sabes que)\s+)mejor\b|(?<!\b(?:la|el|lo|las|los|mi|tu|su)\s+)\bmejor\s+(?:algo|un|una|unos|unas|dame|quiero|prefiero|pon|busca|vamos|en|de|sin|con|que|pelicula|peliculas|serie|series|otra|otro)\b|\b(en cambio|cambia a|cambiemos a|cambiamos a|cambiame a|cambia por|cambia de|en vez de|en lugar de|prefiero|olvida eso|deja eso|ahora quiero|ahora dame|ahora prefiero|instead|actually|switch to|change to|rather|forget that|never ?mind)\b/.test(
+    /(?:^|\b(?:no|o|pero|pensandolo|sabes que)\s+)mejor\b|(?<!\b(?:la|el|lo|las|los|mi|tu|su)\s+)\bmejor\s+(?:algo|un|una|unos|unas|dame|quiero|prefiero|pon|busca|vamos|en|de|sin|con|que|pelicula|peliculas|serie|series|otra|otro|no)\b|\b(en cambio|mas bien|cambia a|cambiemos a|cambiamos a|cambiame a|cambia por|cambia de|en vez de|en lugar de|en realidad|de hecho|prefiero|olvidate|olvida|deja eso|paso de|ahora quiero|ahora dame|ahora prefiero|instead|actually|switch to|change to|rather|forget that|forget about|never ?mind)\b/.test(
       norm
     );
 
@@ -780,16 +798,20 @@ export function parseVoiceTurn(
   }
 
   // 4. Media type detection (avoid bare "show" which false-positives on "show me a movie")
+  let explicitMediaType = false;
   const tvMediaRx = /\b(serie|series|miniserie|temporadas|capitulos|maraton de serie|tv show|tv shows|a show|television)\b/;
   const movieMediaRx = /\b(pelicula|peliculas|peli|pelis|filme|cinta|movie|movies|film|films)\b/;
   if (/\b(pelicula o serie|cualquiera|movie or show|either)\b/.test(norm)) {
     next.mediaType = "all";
+    explicitMediaType = true;
     hadNewSignal = true;
   } else if (hasUnnegatedPatternMatch(norm, tvMediaRx) && !hasUnnegatedPatternMatch(norm, movieMediaRx)) {
     next.mediaType = "tv";
+    explicitMediaType = true;
     hadNewSignal = true;
   } else if (hasUnnegatedPatternMatch(norm, movieMediaRx)) {
     next.mediaType = "movie";
+    explicitMediaType = true;
     hadNewSignal = true;
   }
 
@@ -1021,6 +1043,7 @@ export function parseVoiceTurn(
     targetPick: null,
     hadNewSignal,
     surpriseRequested,
+    explicitMediaType,
   };
 }
 
