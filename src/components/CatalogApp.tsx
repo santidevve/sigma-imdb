@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Clapperboard, Dices, Pencil, Sparkles, Users, X } from "lucide-react";
+import { Clapperboard, Dices, Mic, Pencil, Sparkles, Users, X } from "lucide-react";
 import {
   createSharedList,
   deletePushReminder,
@@ -64,6 +64,7 @@ import { StreamingProvidersRow } from "./StreamingProvidersRow";
 import { TitleDetailModal } from "./TitleDetailModal";
 import { TonightDeciderModal } from "./TonightDeciderModal";
 import { TrailerPlayerView } from "./TrailerPlayerView";
+import { VoiceAgentModal } from "./VoiceAgentModal";
 
 const WATCHLIST_KEY = "sigmaimdb_watchlist_v1";
 const RECENT_TRAILERS_KEY = "sigmaimdb_recent_trailers_v1";
@@ -124,6 +125,7 @@ export function CatalogApp() {
   // New features state: Shareable Lists, Tonight Decider, Archetype Share Card, Match Invite, Friend Quiz & Notifications
   const [sharedLists, setSharedLists] = useState<SharedList[]>([]);
   const [showDecider, setShowDecider] = useState(false);
+  const [showVoiceAgent, setShowVoiceAgent] = useState(false);
   const [showShareCard, setShowShareCard] = useState(false);
   const [showFriendQuiz, setShowFriendQuiz] = useState(false);
   const [matchInviteCode, setMatchInviteCode] = useState<string | null>(null);
@@ -164,6 +166,10 @@ export function CatalogApp() {
         const params = new URLSearchParams(window.location.search);
         const urlMatch = params.get("match");
         const urlTab = params.get("tab");
+        const urlVoice = params.get("voice");
+        if (urlVoice === "1" || urlVoice === "true") {
+          setShowVoiceAgent(true);
+        }
         if (urlMatch && urlMatch.trim().length >= 4) {
           setMatchInviteCode(urlMatch.trim().toUpperCase());
           setActiveTab("match");
@@ -1134,6 +1140,7 @@ export function CatalogApp() {
         onMarkAllRead={handleMarkAllAlertsRead}
         onRemoveReminder={handleRemoveReminder}
         onNavigateUrl={handleNavigateNotificationUrl}
+        onOpenVoiceAgent={() => setShowVoiceAgent(true)}
       />
 
       {/* Demo Mode Notice Banner */}
@@ -1234,10 +1241,19 @@ export function CatalogApp() {
                           <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
-                              onClick={() => setShowDecider(true)}
-                              className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-full bg-[#f5c518] px-3.5 py-1.5 text-xs font-extrabold text-[#09090d] shadow-md shadow-[#f5c518]/25 transition hover:bg-[#ffcf2e]"
+                              onClick={() => setShowVoiceAgent(true)}
+                              className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-full bg-[#f5c518] px-3.5 py-1.5 text-xs font-extrabold text-[#09090d] shadow-md shadow-[#f5c518]/30 transition hover:bg-[#ffcf2e]"
                             >
-                              <Dices className="h-3.5 w-3.5" />
+                              <Mic className="h-3.5 w-3.5" />
+                              <span>{t.voiceAgent.ctaFull}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setShowDecider(true)}
+                              className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-bold text-white ring-1 ring-white/15 transition hover:bg-white/18"
+                            >
+                              <Dices className="h-3.5 w-3.5 text-[#f5c518]" />
                               <span>{t.forYou.deciderCta}</span>
                             </button>
 
@@ -1374,6 +1390,7 @@ export function CatalogApp() {
                 onOpenShareCard={() => setShowShareCard(true)}
                 onOpenFriendQuiz={() => setShowFriendQuiz(true)}
                 onOpenDecider={() => setShowDecider(true)}
+                onOpenVoiceAgent={() => setShowVoiceAgent(true)}
                 onOpenMatch={() => handleTabChange("match")}
                 onSelect={openModal}
                 onPlayTrailer={(item) => openTrailerPlayer(item)}
@@ -1492,6 +1509,41 @@ export function CatalogApp() {
           onOpenPlayer={openTrailerPlayer}
           onSelectRelated={openModal}
           onClose={() => setModalTitle(null)}
+        />
+      )}
+
+      {/* Floating Sigma Voice Concierge FAB */}
+      {!showVoiceAgent && !modalTitle && !showingFullPlayer && (
+        <button
+          type="button"
+          onClick={() => setShowVoiceAgent(true)}
+          aria-label={t.voiceAgent.fabLabel}
+          title={t.voiceAgent.fabLabel}
+          className={`group fixed bottom-20 z-30 flex items-center gap-2 rounded-full bg-[#f5c518] px-3.5 py-3 text-xs font-extrabold text-[#09090d] shadow-[0_14px_38px_rgba(245,197,24,0.45)] ring-2 ring-[#f5c518]/50 transition hover:scale-105 hover:bg-[#ffcf2e] active:scale-95 md:bottom-6 ${
+            showingMiniPlayer ? "left-4" : "right-4 md:right-6"
+          }`}
+        >
+          <span className="relative flex h-5 w-5 items-center justify-center">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#09090d]/25" />
+            <Mic className="relative h-4 w-4 stroke-[2.5]" />
+          </span>
+          <span className="hidden sm:inline">{t.voiceAgent.ctaFull}</span>
+        </button>
+      )}
+
+      {/* Voice Cinema Concierge Modal */}
+      {showVoiceAgent && (
+        <VoiceAgentModal
+          profile={userProfile}
+          displayName={displayName}
+          lang={lang}
+          kidsMode={kidsMode}
+          isInWatchlist={isInWatchlist}
+          onToggleWatchlist={toggleWatchlist}
+          onWatchTrailer={(item) => openTrailerPlayer(item)}
+          onOpenDetail={openModal}
+          onChangeMood={handleChangeMood}
+          onClose={() => setShowVoiceAgent(false)}
         />
       )}
 

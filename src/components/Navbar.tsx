@@ -8,6 +8,7 @@ import {
   Globe,
   Heart,
   Home,
+  Mic,
   Search,
   Sparkles,
   Star,
@@ -47,6 +48,7 @@ interface NavbarProps {
   onMarkAllRead: () => void;
   onRemoveReminder: (mediaType: "movie" | "tv", id: number) => void;
   onNavigateUrl: (url: string) => void;
+  onOpenVoiceAgent: () => void;
 }
 
 export function Navbar({
@@ -68,6 +70,7 @@ export function Navbar({
   onMarkAllRead,
   onRemoveReminder,
   onNavigateUrl,
+  onOpenVoiceAgent,
 }: NavbarProps) {
   const t = UI_TEXT[lang];
   const [query, setQuery] = useState("");
@@ -198,6 +201,18 @@ export function Navbar({
 
           {/* Right Controls: Kids Mode, ES/EN, Live Search */}
           <div className="order-2 flex min-w-0 flex-1 items-center justify-end gap-1 sm:flex-initial sm:flex-shrink-0 sm:gap-2 xl:order-3">
+            {/* Voice Concierge Quick Trigger */}
+            <button
+              type="button"
+              onClick={onOpenVoiceAgent}
+              title={t.voiceAgent.ctaFull}
+              aria-label={t.voiceAgent.ctaFull}
+              className="flex flex-shrink-0 items-center gap-1 rounded-full bg-[#f5c518]/15 px-2 py-1.5 text-[11px] font-extrabold text-[#f5c518] ring-1 ring-[#f5c518]/40 transition hover:bg-[#f5c518] hover:text-[#09090d] sm:gap-1.5 sm:px-2.5 sm:text-xs"
+            >
+              <Mic className="h-3.5 w-3.5" />
+              <span className="hidden 2xl:inline">{t.voiceAgent.ctaShort}</span>
+            </button>
+
             {/* Kids Mode Toggle */}
             <button
               type="button"

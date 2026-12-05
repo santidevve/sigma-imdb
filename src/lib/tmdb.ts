@@ -591,3 +591,305 @@ export async function getTitleDetails(
     isDemo: false,
   };
 }
+
+interface TmdbPersonSearchResponse {
+  results: {
+    id: number;
+    name: string;
+    known_for_department?: string;
+    known_for?: TmdbRawItem[];
+  }[];
+}
+
+interface TmdbPersonCreditsResponse {
+  cast?: TmdbRawItem[];
+  crew?: (TmdbRawItem & { job?: string })[];
+}
+
+export interface ReferenceRecsResult {
+  isDemo: boolean;
+  matchedLabel: string | null;
+  items: CatalogItem[];
+}
+
+export async function searchReferenceRecommendations(
+  query: string,
+  kind: "title" | "person" | null,
+  mediaType: "movie" | "tv" | "all",
+  lang: LanguageCode,
+  kids: boolean
+): Promise<ReferenceRecsResult> {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return { isDemo: !getTmdbKey(), matchedLabel: null, items: [] };
+  }
+
+  if (!getTmdbKey()) {
+    const demo = getDemoSearchCatalog(trimmed, mediaType === "all" ? "all" : mediaType, lang, kids);
+    return {
+      isDemo: true,
+      matchedLabel: demo.results[0]?.title ?? null,
+      items: demo.results,
+    };
+  }
+
+  const language = toTmdbLang(lang);
+  const todayIso = new Date().toISOString().slice(0, 10);
+
+  const filterAndDedup = (rawItems: TmdbRawItem[], fallbackType: MediaType): CatalogItem[] => {
+    const seen = new Set<string>();
+    const out: CatalogItem[] = [];
+    for (const raw of rawItems) {
+      const mType: MediaType =
+        raw.media_type === "tv" || raw.media_type === "movie" ? raw.media_type : fallbackType;
+      if (mediaType !== "all" && mType !== mediaType) continue;
+      if (raw.adult) continue;
+      const item = mapTmdbItem(raw, mType);
+      // Exclude unreleased future titles for tonight's watch
+      if (item.releaseDate && item.releaseDate > todayIso) continue;
+      if (kids) {
+        if (
+          item.genreIds.includes(27) ||
+          item.genreIds.includes(80) ||
+          item.genreIds.includes(53)
+        ) {
+          continue;
+        }
+        if (
+          !(
+            item.genreIds.includes(16) ||
+            item.genreIds.includes(10751) ||
+            item.genreIds.includes(10762)
+          )
+        ) {
+          continue;
+        }
+      }
+      const key = `${item.mediaType}-${item.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+    }
+    return out;
+  };
+
+  if (kind === "person") {
+    const personRes = await tmdbFetch<TmdbPersonSearchResponse>("/search/person", {
+      language,
+      query: trimmed,
+      include_adult: false,
+      page: 1,
+    });
+    const person = personRes?.results?.[0];
+    if (person) {
+      const credits = await tmdbFetch<TmdbPersonCreditsResponse>(
+        `/person/${person.id}/combined_credits`,
+        { language }
+      );
+      const directing = (credits?.crew ?? []).filter((c) => c.job === "Director");
+      const acting = credits?.cast ?? [];
+      const combinedRaw =
+        person.known_for_department === "Directing" && directing.length > 0
+          ? [...directing, ...acting]
+          : [...acting, ...directing];
+
+      const items = filterAndDedup(combinedRaw, "movie")
+        .filter((i) => i.voteCount >= 30 || i.rating >= 6.5)
+        .sort((a, b) => b.rating * Math.log10(b.voteCount + 10) - a.rating * Math.log10(a.voteCount + 10))
+        .slice(0, 18);
+
+      if (items.length > 0) {
+        return { isDemo: false, matchedLabel: person.name, items };
+      }
+    }
+  }
+
+  // Title-based recommendation lookup (also fallback if person had no results)
+  const searchRes = await tmdbFetch<TmdbListResponse>("/search/multi", {
+    language,
+    query: trimmed,
+    include_adult: false,
+    page: 1,
+  });
+
+  const bestMatch = (searchRes?.results ?? []).find(
+    (r) => r.media_type === "movie" || r.media_type === "tv"
+  );
+
+  if (!bestMatch || (bestMatch.media_type !== "movie" && bestMatch.media_type !== "tv")) {
+    // If multi search matched a person even when kind wasn't explicitly "person"
+    const personMatch = (searchRes?.results ?? []).find((r) => r.media_type === "person");
+    if (personMatch && kind !== "person") {
+      return searchReferenceRecommendations(trimmed, "person", mediaType, lang, kids);
+    }
+    return { isDemo: false, matchedLabel: null, items: [] };
+  }
+
+  const matchedType: MediaType = bestMatch.media_type;
+  const matchedLabel =
+    bestMatch.title || bestMatch.name || bestMatch.original_title || bestMatch.original_name || trimmed;
+  const seedGenres = new Set(bestMatch.genre_ids ?? []);
+
+  const [recs, sim] = await Promise.all([
+    tmdbFetch<TmdbListResponse>(`/${matchedType}/${bestMatch.id}/recommendations`, {
+      language,
+      page: 1,
+    }),
+    tmdbFetch<TmdbListResponse>(`/${matchedType}/${bestMatch.id}/similar`, {
+      language,
+      page: 1,
+    }),
+  ]);
+
+  const recItems = (recs?.results ?? []).filter((r) => r.id !== bestMatch.id);
+  const simItems = (sim?.results ?? []).filter((r) => r.id !== bestMatch.id);
+  const recIds = new Set(recItems.map((r) => r.id));
+  const simIds = new Set(simItems.map((r) => r.id));
+
+  // Combine both collaborative (/recommendations) and thematic (/similar) pools and rank by true similarity
+  const combined = filterAndDedup([...recItems, ...simItems], matchedType).filter(
+    (i) => i.voteCount >= 50 || i.rating >= 6.5
+  );
+
+  const items = combined
+    .map((item) => {
+      const inBoth = recIds.has(item.id) && simIds.has(item.id) ? 16 : 0;
+      const inRec = recIds.has(item.id) ? 3 : 0;
+      const sharedGenres =
+        seedGenres.size > 0
+          ? item.genreIds.filter((g) => seedGenres.has(g)).length
+          : 0;
+      const unionSize =
+        seedGenres.size > 0
+          ? new Set([...seedGenres, ...item.genreIds]).size
+          : 1;
+      const jaccard = seedGenres.size > 0 ? sharedGenres / Math.max(1, unionSize) : 0;
+      const genreBonus =
+        seedGenres.size > 0
+          ? sharedGenres === 0
+            ? -12
+            : jaccard * 20
+          : 0;
+      const quality = item.rating * 1.2 + Math.min(4.6, Math.log10(item.voteCount + 10)) * 2.2;
+      return { item, relevance: inBoth + inRec + genreBonus + quality };
+    })
+    .sort((a, b) => b.relevance - a.relevance)
+    .map((entry) => entry.item)
+    .slice(0, 20);
+
+  return { isDemo: false, matchedLabel, items };
+}
+
+export interface VoiceDiscoverQuery {
+  type: MediaType;
+  lang: LanguageCode;
+  kids: boolean;
+  genreIds?: number[];
+  excludeGenreIds?: number[];
+  dateGte?: string | null;
+  dateLte?: string | null;
+  minRating?: number | null;
+  originalLanguage?: string | null;
+  maxRuntime?: number | null;
+  minRuntime?: number | null;
+  providerId?: number | null;
+  sortBy?: "popularity.desc" | "vote_average.desc" | "primary_release_date.desc";
+  page?: number;
+}
+
+export async function discoverVoiceCatalog(
+  query: VoiceDiscoverQuery
+): Promise<{ isDemo: boolean; results: CatalogItem[] }> {
+  if (!getTmdbKey()) {
+    const demo = getDemoDiscoverCatalog({
+      type: query.type,
+      lang: query.lang,
+      kids: query.kids,
+      genre: query.genreIds?.[0] ?? null,
+      minRating: query.minRating ?? null,
+      originalLanguage: query.originalLanguage ?? null,
+      maxRuntime: query.maxRuntime ?? null,
+      providerId: query.providerId ?? null,
+      page: query.page ?? 1,
+    });
+    return { isDemo: true, results: demo.results };
+  }
+
+  const language = toTmdbLang(query.lang);
+  const dateGteKey = query.type === "movie" ? "primary_release_date.gte" : "first_air_date.gte";
+  const dateLteKey = query.type === "movie" ? "primary_release_date.lte" : "first_air_date.lte";
+
+  const sortMap: Record<string, string> =
+    query.type === "tv"
+      ? {
+          "popularity.desc": "popularity.desc",
+          "vote_average.desc": "vote_average.desc",
+          "primary_release_date.desc": "first_air_date.desc",
+        }
+      : {
+          "popularity.desc": "popularity.desc",
+          "vote_average.desc": "vote_average.desc",
+          "primary_release_date.desc": "primary_release_date.desc",
+        };
+
+  const params: Record<string, string | number | boolean | undefined> = {
+    language,
+    page: query.page ?? 1,
+    include_adult: false,
+    sort_by: sortMap[query.sortBy ?? "popularity.desc"] ?? "popularity.desc",
+  };
+
+  const genres = [...(query.genreIds ?? [])];
+  if (query.kids) {
+    if (query.type === "movie") {
+      params.certification_country = "US";
+      params["certification.lte"] = "PG";
+      if (genres.length === 0) genres.push(10751);
+    } else if (genres.length === 0) {
+      genres.push(10762);
+    }
+  }
+  if (genres.length > 0) {
+    // Use OR (pipe) when 2+ genres come from mood expansion or AND when specific; comma for strict first 2
+    params.with_genres = genres.slice(0, 2).join(",");
+  }
+  if (query.excludeGenreIds && query.excludeGenreIds.length > 0) {
+    params.without_genres = query.excludeGenreIds.join(",");
+  }
+  const todayIso = new Date().toISOString().slice(0, 10);
+  if (query.dateGte) params[dateGteKey] = query.dateGte;
+  params[dateLteKey] = query.dateLte ?? todayIso;
+
+  if (query.minRating) {
+    params["vote_average.gte"] = query.minRating;
+    params["vote_count.gte"] = query.minRating >= 7.8 ? 300 : 120;
+  } else if (query.sortBy === "vote_average.desc") {
+    params["vote_count.gte"] = 300;
+  } else {
+    params["vote_count.gte"] = 120;
+  }
+
+  if (query.originalLanguage) {
+    params.with_original_language = query.originalLanguage;
+  }
+  if (query.maxRuntime && query.type === "movie") {
+    params["with_runtime.lte"] = query.maxRuntime;
+  }
+  if (query.minRuntime && query.type === "movie") {
+    params["with_runtime.gte"] = query.minRuntime;
+  }
+  if (query.providerId) {
+    params.with_watch_providers = query.providerId;
+    params.watch_region = query.lang === "es" ? "MX" : "US";
+  }
+
+  const res = await tmdbFetch<TmdbListResponse>(`/discover/${query.type}`, params);
+  if (!res) {
+    return { isDemo: false, results: [] };
+  }
+
+  return {
+    isDemo: false,
+    results: res.results.map((r) => mapTmdbItem(r, query.type)),
+  };
+}

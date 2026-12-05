@@ -346,3 +346,107 @@ export interface DecideResponse {
   alternativesCount: number;
   reason: string;
 }
+
+export type VoiceAgentIntent =
+  | "greet"
+  | "clarify"
+  | "recommend"
+  | "refine"
+  | "another"
+  | "select_title"
+  | "save_watchlist"
+  | "play_trailer"
+  | "open_detail"
+  | "reset";
+
+export type VoiceAgentEra = "classic" | "90s" | "2000s" | "2010s" | "recent";
+export type VoiceAgentCompany = "solo" | "partner" | "friends" | "family";
+
+export interface VoiceAgentConstraints {
+  mood: MoodId | null;
+  mediaType: "movie" | "tv" | "all";
+  genreIds: number[];
+  excludeGenreIds: number[];
+  maxRuntime: number | null;
+  minRuntime: number | null;
+  era: VoiceAgentEra | null;
+  originalLanguage: string | null;
+  providerId: number | null;
+  minRating: number | null;
+  company: VoiceAgentCompany | null;
+  pacing: "fast" | "slow" | null;
+  referenceQuery: string | null;
+  referenceKind: "title" | "person" | null;
+  excludeKeys: string[];
+}
+
+export type VoiceAgentAction =
+  | { type: "none" }
+  | { type: "play_trailer"; item: CatalogItem }
+  | { type: "open_detail"; item: CatalogItem }
+  | { type: "save_watchlist"; item: CatalogItem }
+  | { type: "update_mood"; mood: MoodId };
+
+export interface VoiceAgentTurn {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  spokenText?: string;
+  timestamp: number;
+  recommendations?: CatalogItem[];
+  pitchReasons?: Record<string, string>;
+  action?: VoiceAgentAction;
+  detectedMood?: MoodId | null;
+}
+
+export interface VoiceAgentProfileContext {
+  displayName: string;
+  mood: MoodId;
+  traits: PersonalityTraitId[];
+  favoriteTitles: FavoriteTitleSeed[];
+  watchedKeys?: string[];
+}
+
+export interface VoiceAgentRequest {
+  message: string;
+  history?: { role: "user" | "assistant"; text: string }[];
+  constraints?: Partial<VoiceAgentConstraints>;
+  currentPicks?: CatalogItem[];
+  profile: VoiceAgentProfileContext;
+  lang: LanguageCode;
+  kids: boolean;
+  skipNlu?: boolean;
+}
+
+export interface VoiceAgentResponse {
+  reply: string;
+  spokenText: string;
+  intent: VoiceAgentIntent;
+  constraints: VoiceAgentConstraints;
+  recommendations: CatalogItem[];
+  pitchReasons: Record<string, string>;
+  suggestedReplies: string[];
+  action: VoiceAgentAction;
+  detectedMood: MoodId | null;
+  engine: "llm" | "concierge";
+  isDemo: boolean;
+}
+
+export interface VoiceConstraintChip {
+  key:
+    | "mood"
+    | "mediaType"
+    | "genre"
+    | "excludeGenre"
+    | "maxRuntime"
+    | "minRuntime"
+    | "era"
+    | "originalLanguage"
+    | "providerId"
+    | "minRating"
+    | "company"
+    | "pacing"
+    | "referenceQuery";
+  value?: number | string;
+  label: string;
+}

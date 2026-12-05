@@ -7,6 +7,7 @@ import {
   Flame,
   Heart,
   LogOut,
+  Mic,
   Pencil,
   Share2,
   Sparkles,
@@ -43,6 +44,7 @@ interface ForYouViewProps {
   onOpenShareCard: () => void;
   onOpenFriendQuiz: () => void;
   onOpenDecider: () => void;
+  onOpenVoiceAgent: () => void;
   onOpenMatch: () => void;
   onSelect: (item: CatalogItem) => void;
   onPlayTrailer: (item: CatalogItem) => void;
@@ -62,6 +64,7 @@ export function ForYouView({
   onOpenShareCard,
   onOpenFriendQuiz,
   onOpenDecider,
+  onOpenVoiceAgent,
   onOpenMatch,
   onSelect,
   onPlayTrailer,
@@ -167,12 +170,21 @@ export function ForYouView({
             “{lang === "es" ? archetype.quoteEs : archetype.quoteEn}”
           </p>
 
-          {/* Action Buttons: Share Archetype Card + Tonight Decider + Match Mode */}
+          {/* Action Buttons: Voice Concierge + Share Archetype Card + Tonight Decider + Match Mode */}
           <div className="relative z-10 mt-5 flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={onOpenShareCard}
+              onClick={onOpenVoiceAgent}
               className="inline-flex items-center gap-2 rounded-full bg-[#f5c518] px-4 py-2 text-xs font-extrabold text-[#09090d] shadow-md shadow-[#f5c518]/30 transition hover:bg-[#ffcf2e]"
+            >
+              <Mic className="h-3.5 w-3.5" />
+              <span>{t.voiceAgent.ctaFull}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenShareCard}
+              className="inline-flex items-center gap-2 rounded-full bg-[#f5c518]/18 px-4 py-2 text-xs font-extrabold text-[#f5c518] ring-1 ring-[#f5c518]/45 transition hover:bg-[#f5c518] hover:text-[#09090d]"
             >
               <Share2 className="h-3.5 w-3.5" />
               <span>{t.forYou.shareDna}</span>
