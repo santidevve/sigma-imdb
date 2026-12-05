@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import {
   generateFriendQuizQuestions,
   getFriendQuizTier,
+  isRealPosterUrl,
+  type FriendQuizDistractorCandidate,
 } from "../friend-quiz";
 import {
   checkDueReleaseReminders,
@@ -324,6 +326,188 @@ test("isAllowedWebPushEndpoint: accepts valid HTTPS push endpoints and rejects S
   assert.equal(isAllowedWebPushEndpoint("https://internal.local/push"), false);
   assert.equal(isAllowedWebPushEndpoint("https://example.com:8443/hook"), false);
   assert.equal(isAllowedWebPushEndpoint("not-a-url"), false);
+});
+
+test("isRealPosterUrl: distinguishes real TMDB posters from /api/artwork placeholders", () => {
+  assert.equal(
+    isRealPosterUrl("https://image.tmdb.org/t/p/w500/abc123.jpg"),
+    true
+  );
+  assert.equal(
+    isRealPosterUrl("/api/artwork?type=movie&id=27205&variant=poster&lang=es"),
+    false
+  );
+  assert.equal(
+    isRealPosterUrl("https://sigma-imdb.vercel.app/api/artwork?type=movie&id=1"),
+    false
+  );
+  assert.equal(isRealPosterUrl(""), false);
+  assert.equal(isRealPosterUrl(undefined), false);
+});
+
+test("generateFriendQuizQuestions: prefers live TMDB catalog posters for all distractors in Q3 and Q5 and excludes favorites/duplicates", () => {
+  const profile = makeBaseProfile({
+    favoriteTitles: [
+      {
+        id: 27205,
+        mediaType: "movie",
+        title: "Inception",
+        posterUrl: "https://image.tmdb.org/t/p/w500/inception.jpg",
+        releaseYear: "2010",
+        rating: 8.8,
+        genreIds: [878, 28, 53],
+      },
+      {
+        id: 157336,
+        mediaType: "movie",
+        title: "Interstellar",
+        posterUrl: "https://image.tmdb.org/t/p/w500/interstellar.jpg",
+        releaseYear: "2014",
+        rating: 8.7,
+        genreIds: [878, 18, 12],
+      },
+    ],
+  });
+
+  const liveCatalog: FriendQuizDistractorCandidate[] = [
+    // Duplicate of user's favorite by ID and by case-insensitive title — must be excluded
+    {
+      id: 27205,
+      title: "Inception",
+      releaseYear: "2010",
+      posterUrl: "https://image.tmdb.org/t/p/w500/inception.jpg",
+    },
+    {
+      id: 999999,
+      title: "interstellar",
+      releaseYear: "2014",
+      posterUrl: "https://image.tmdb.org/t/p/w500/interstellar-alt.jpg",
+    },
+    // Placeholder poster item — should NOT be picked ahead of real TMDB items
+    {
+      id: 800001,
+      title: "Placeholder Movie",
+      releaseYear: "2025",
+      posterUrl: "/api/artwork?type=movie&id=800001&variant=poster",
+    },
+    // 7 distinct live TMDB items (plus 1 duplicate title to test dedupe)
+    {
+      id: 693134,
+      title: "Dune: Part Two",
+      releaseYear: "2024",
+      posterUrl: "https://image.tmdb.org/t/p/w500/dune2.jpg",
+    },
+    {
+      id: 693135,
+      title: "Dune: Part Two", // duplicate title, different ID — must be deduped
+      releaseYear: "2024",
+      posterUrl: "https://image.tmdb.org/t/p/w500/dune2-dup.jpg",
+    },
+    {
+      id: 872585,
+      title: "Oppenheimer",
+      releaseYear: "2023",
+      posterUrl: "https://image.tmdb.org/t/p/w500/oppenheimer.jpg",
+    },
+    {
+      id: 496243,
+      title: "Parasite",
+      releaseYear: "2019",
+      posterUrl: "https://image.tmdb.org/t/p/w500/parasite.jpg",
+    },
+    {
+      id: 329865,
+      title: "Arrival",
+      releaseYear: "2016",
+      posterUrl: "https://image.tmdb.org/t/p/w500/arrival.jpg",
+    },
+    {
+      id: 335984,
+      title: "Blade Runner 2049",
+      releaseYear: "2017",
+      posterUrl: "https://image.tmdb.org/t/p/w500/br2049.jpg",
+    },
+    {
+      id: 155,
+      title: "The Dark Knight",
+      releaseYear: "2008",
+      posterUrl: "https://image.tmdb.org/t/p/w500/tdk.jpg",
+    },
+  ];
+
+  const questions = generateFriendQuizQuestions(
+    profile,
+    "Santiago",
+    "es",
+    () => 0.31,
+    liveCatalog
+  );
+
+  const favQ1 = questions.find((q) => q.id === "q-favorite-1");
+  const favQ2 = questions.find((q) => q.id === "q-favorite-2");
+  assert.ok(favQ1 && favQ2);
+
+  for (const q of [favQ1, favQ2]) {
+    assert.equal(q.options.length, 4);
+    const labels = new Set(q.options.map((o) => o.label.toLowerCase()));
+    assert.equal(labels.size, 4, `Duplicate option label in ${q.id}`);
+    for (const opt of q.options) {
+      assert.equal(
+        isRealPosterUrl(opt.posterUrl),
+        true,
+        `Expected real TMDB poster for "${opt.label}", got "${opt.posterUrl}"`
+      );
+      assert.notEqual(opt.label, "Placeholder Movie");
+    }
+  }
+
+  // Distractors across Q3 and Q5 should not overlap when >= 6 live distractors exist
+  const q1Distractors = favQ1.options
+    .filter((_, idx) => idx !== favQ1.correctIndex)
+    .map((o) => o.label);
+  const q2Distractors = favQ2.options
+    .filter((_, idx) => idx !== favQ2.correctIndex)
+    .map((o) => o.label);
+  for (const label of q1Distractors) {
+    assert.ok(
+      !q2Distractors.includes(label),
+      `Expected distinct distractors across Q3 and Q5, found overlap: ${label}`
+    );
+  }
+});
+
+test("generateFriendQuizQuestions: partial live TMDB catalog cleanly tops up with distinct fallback distractors", () => {
+  const profile = makeBaseProfile();
+  const partialLive: FriendQuizDistractorCandidate[] = [
+    {
+      id: 693134,
+      title: "Dune: Part Two",
+      releaseYear: "2024",
+      posterUrl: "https://image.tmdb.org/t/p/w500/dune2.jpg",
+    },
+    {
+      id: 872585,
+      title: "Oppenheimer",
+      releaseYear: "2023",
+      posterUrl: "https://image.tmdb.org/t/p/w500/oppenheimer.jpg",
+    },
+  ];
+
+  const questions = generateFriendQuizQuestions(
+    profile,
+    "Santiago",
+    "en",
+    () => 0.19,
+    partialLive
+  );
+
+  const favQ1 = questions.find((q) => q.id === "q-favorite-1");
+  assert.ok(favQ1);
+  assert.equal(favQ1.options.length, 4);
+  const labels = favQ1.options.map((o) => o.label);
+  assert.equal(new Set(labels).size, 4);
+  assert.ok(labels.includes("Dune: Part Two"));
+  assert.ok(labels.includes("Oppenheimer"));
 });
 
 console.log(`All ${passed} tests passed!`);

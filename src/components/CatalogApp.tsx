@@ -1526,6 +1526,11 @@ export function CatalogApp() {
           displayName={displayName}
           profile={userProfile}
           lang={lang}
+          catalogItems={[
+            ...(homeData?.hero ?? []),
+            ...(homeData?.rows.flatMap((row) => row.items) ?? []),
+            ...personalizedRows.flatMap((row) => row.items),
+          ]}
           onClose={() => setShowFriendQuiz(false)}
         />
       )}

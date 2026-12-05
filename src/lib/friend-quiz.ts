@@ -22,12 +22,23 @@ const ALL_ARCHETYPES: CinephileArchetype[] = [
   computeArchetype({ mood: "emotional", traits: [] }),
 ];
 
-function getDistractorTitles(lang: LanguageCode): {
+export interface FriendQuizDistractorCandidate {
   id: number;
   title: string;
   releaseYear: string;
   posterUrl: string;
-}[] {
+}
+
+export function isRealPosterUrl(url: string | undefined): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  return (
+    (trimmed.startsWith("https://") || trimmed.startsWith("http://")) &&
+    !trimmed.includes("/api/artwork")
+  );
+}
+
+function getDemoDistractorTitles(lang: LanguageCode): FriendQuizDistractorCandidate[] {
   return DEMO_RECORDS.map((record) => {
     const item = demoRecordToItem(record, lang);
     return {
@@ -37,6 +48,88 @@ function getDistractorTitles(lang: LanguageCode): {
       posterUrl: item.posterUrl,
     };
   });
+}
+
+function buildDistractorPools(
+  lang: LanguageCode,
+  knownIds: Set<number>,
+  knownLowerTitles: Set<string>,
+  catalogPool: FriendQuizDistractorCandidate[]
+): {
+  livePool: FriendQuizDistractorCandidate[];
+  fallbackPool: FriendQuizDistractorCandidate[];
+} {
+  const seenIds = new Set<number>(knownIds);
+  const seenLowerTitles = new Set<string>(knownLowerTitles);
+  const livePool: FriendQuizDistractorCandidate[] = [];
+  const fallbackPool: FriendQuizDistractorCandidate[] = [];
+
+  for (const raw of catalogPool) {
+    const title = raw.title?.trim();
+    if (!title) continue;
+    const lower = title.toLowerCase();
+    if (seenIds.has(raw.id) || seenLowerTitles.has(lower)) continue;
+    seenIds.add(raw.id);
+    seenLowerTitles.add(lower);
+
+    const candidate: FriendQuizDistractorCandidate = {
+      id: raw.id,
+      title,
+      releaseYear: raw.releaseYear || "",
+      posterUrl: raw.posterUrl || "",
+    };
+    if (isRealPosterUrl(candidate.posterUrl)) {
+      livePool.push(candidate);
+    } else {
+      fallbackPool.push(candidate);
+    }
+  }
+
+  for (const demo of getDemoDistractorTitles(lang)) {
+    const title = demo.title.trim();
+    const lower = title.toLowerCase();
+    if (!title || seenIds.has(demo.id) || seenLowerTitles.has(lower)) continue;
+    seenIds.add(demo.id);
+    seenLowerTitles.add(lower);
+    fallbackPool.push(demo);
+  }
+
+  return { livePool, fallbackPool };
+}
+
+function selectDistractors(
+  livePool: FriendQuizDistractorCandidate[],
+  fallbackPool: FriendQuizDistractorCandidate[],
+  usedIds: Set<number>,
+  count: number,
+  rng: () => number
+): FriendQuizDistractorCandidate[] {
+  const freshLive = livePool.filter((d) => !usedIds.has(d.id));
+  const chosen = pickRandomDistinct(freshLive, count, rng);
+
+  if (chosen.length < count) {
+    const chosenIds = new Set(chosen.map((d) => d.id));
+    const chosenTitles = new Set(chosen.map((d) => d.title.toLowerCase()));
+    const freshFallback = fallbackPool.filter(
+      (d) =>
+        !usedIds.has(d.id) &&
+        !chosenIds.has(d.id) &&
+        !chosenTitles.has(d.title.toLowerCase())
+    );
+    chosen.push(...pickRandomDistinct(freshFallback, count - chosen.length, rng));
+  }
+
+  // Last-resort reuse if total unique pool was tiny (< 6 across two favorite questions)
+  if (chosen.length < count) {
+    const chosenIds = new Set(chosen.map((d) => d.id));
+    const chosenTitles = new Set(chosen.map((d) => d.title.toLowerCase()));
+    const remaining = [...livePool, ...fallbackPool].filter(
+      (d) => !chosenIds.has(d.id) && !chosenTitles.has(d.title.toLowerCase())
+    );
+    chosen.push(...pickRandomDistinct(remaining, count - chosen.length, rng));
+  }
+
+  return chosen;
 }
 
 function shuffleWithCorrect<T>(
@@ -78,7 +171,8 @@ export function generateFriendQuizQuestions(
   profile: UserProfile,
   ownerName: string,
   lang: LanguageCode,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  catalogPool: FriendQuizDistractorCandidate[] = []
 ): FriendQuizQuestion[] {
   const safeName = (ownerName || (lang === "es" ? "este cinéfilo" : "this cinephile")).trim();
   const archetype = computeArchetype(profile);
@@ -176,15 +270,24 @@ export function generateFriendQuizQuestions(
     });
   }
 
-  const unusedDistractorPool = getDistractorTitles(lang).filter(
-    (d) => !knownIds.has(d.id) && !knownLowerTitles.has(d.title.toLowerCase())
+  const { livePool, fallbackPool } = buildDistractorPools(
+    lang,
+    knownIds,
+    knownLowerTitles,
+    catalogPool
   );
 
   // Q3: Favorite Title #1 (or fallback to Top Genre if user has no favorites)
   const fav1 = candidateTitles[0];
   let usedDistractorIds = new Set<number>();
   if (fav1) {
-    const distractors1 = pickRandomDistinct(unusedDistractorPool, 3, rng);
+    const distractors1 = selectDistractors(
+      livePool,
+      fallbackPool,
+      usedDistractorIds,
+      3,
+      rng
+    );
     usedDistractorIds = new Set(distractors1.map((d) => d.id));
     const q3Shuffled = shuffleWithCorrect<FriendQuizOption>(
       {
@@ -254,9 +357,10 @@ export function generateFriendQuizQuestions(
   // Q5: Favorite Title #2 (preferred) OR Top Genre fallback
   const fav2 = candidateTitles[1];
   if (fav2) {
-    const freshPool = unusedDistractorPool.filter((d) => !usedDistractorIds.has(d.id));
-    const distractors2 = pickRandomDistinct(
-      freshPool.length >= 3 ? freshPool : unusedDistractorPool,
+    const distractors2 = selectDistractors(
+      livePool,
+      fallbackPool,
+      usedDistractorIds,
       3,
       rng
     );

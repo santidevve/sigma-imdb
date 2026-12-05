@@ -141,18 +141,18 @@ export function Navbar({
   return (
     <header
       style={{ paddingTop: "max(0.75rem, env(safe-area-inset-top))" }}
-      className="fixed inset-x-0 top-0 z-40 px-3 sm:px-6"
+      className="fixed inset-x-0 top-0 z-40 px-2 sm:px-6"
     >
       <div className="mx-auto max-w-7xl">
-        <div className="glass-pill flex flex-wrap items-center justify-between gap-2 rounded-full px-3 py-2 shadow-[0_16px_44px_rgba(0,0,0,0.55)] lg:flex-nowrap lg:px-4">
+        <div className="glass-pill relative flex items-center justify-between gap-1.5 rounded-full px-2 py-1.5 shadow-[0_16px_44px_rgba(0,0,0,0.55)] sm:gap-2 sm:px-3 sm:py-2 md:flex-wrap md:rounded-3xl lg:flex-nowrap lg:rounded-full lg:px-4">
           {/* Brand Logo */}
           <button
             type="button"
             onClick={() => onChangeTab("home")}
-            className="group flex flex-shrink-0 items-center gap-2.5 rounded-full py-1 pl-1 pr-2 text-left transition"
+            className="group flex flex-shrink-0 items-center gap-2 rounded-full p-0.5 text-left transition sm:gap-2.5 sm:py-1 sm:pl-1 sm:pr-2"
           >
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#f5c518] text-[#09090d] shadow-[0_0_20px_rgba(245,197,24,0.45)] transition-transform group-hover:scale-105">
-              <Clapperboard className="h-5 w-5 stroke-[2.3]" />
+            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#f5c518] text-[#09090d] shadow-[0_0_20px_rgba(245,197,24,0.45)] transition-transform group-hover:scale-105 sm:h-9 sm:w-9">
+              <Clapperboard className="h-4 w-4 stroke-[2.3] sm:h-5 sm:w-5" />
             </div>
             <div className="hidden leading-tight sm:block">
               <div className="flex items-center gap-1 text-sm font-extrabold tracking-tight text-white">
@@ -197,19 +197,19 @@ export function Navbar({
           </nav>
 
           {/* Right Controls: Kids Mode, ES/EN, Live Search */}
-          <div className="order-2 flex flex-shrink-0 items-center gap-2 lg:order-3">
+          <div className="order-2 flex min-w-0 flex-1 items-center justify-end gap-1 sm:flex-initial sm:flex-shrink-0 sm:gap-2 lg:order-3">
             {/* Kids Mode Toggle */}
             <button
               type="button"
               onClick={onToggleKidsMode}
               title={t.nav.kidsMode}
-              className={`flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-bold transition-all ${
+              className={`flex flex-shrink-0 items-center gap-1 rounded-full px-2 py-1.5 text-[11px] font-bold transition-all sm:gap-1.5 sm:px-2.5 sm:text-xs ${
                 kidsMode
                   ? "bg-emerald-400 text-[#07150e] shadow-[0_0_16px_rgba(52,211,153,0.45)]"
                   : "bg-white/8 text-white/75 ring-1 ring-white/10 hover:bg-white/15 hover:text-white"
               }`}
             >
-              <Sparkles className="h-3.5 w-3.5" />
+              <Sparkles className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
               <span className="hidden lg:inline">{t.nav.kidsMode}</span>
               <span className="lg:hidden">Kids</span>
             </button>
@@ -219,16 +219,16 @@ export function Navbar({
               type="button"
               onClick={onToggleLang}
               aria-label="Switch language"
-              className="flex items-center gap-1 rounded-full bg-white/8 px-2.5 py-1.5 text-xs font-extrabold text-white/85 ring-1 ring-white/10 transition hover:bg-[#f5c518] hover:text-[#09090d]"
+              className="flex flex-shrink-0 items-center gap-1 rounded-full bg-white/8 px-2 py-1.5 text-[11px] font-extrabold text-white/85 ring-1 ring-white/10 transition hover:bg-[#f5c518] hover:text-[#09090d] sm:px-2.5 sm:text-xs"
             >
-              <Globe className="h-3.5 w-3.5" />
+              <Globe className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
               <span>{lang.toUpperCase()}</span>
             </button>
 
             {/* Live Search Box */}
-            <div ref={searchBoxRef} className="relative">
-              <div className="flex items-center rounded-full bg-white/8 px-3 py-1.5 ring-1 ring-white/12 transition focus-within:bg-black/65 focus-within:ring-[#f5c518]/75">
-                <Search className="mr-2 h-4 w-4 flex-shrink-0 text-white/55" />
+            <div ref={searchBoxRef} className="min-w-0 flex-1 sm:relative sm:flex-initial">
+              <div className="flex items-center rounded-full bg-white/8 px-2 py-1.5 ring-1 ring-white/12 transition focus-within:bg-black/65 focus-within:ring-[#f5c518]/75 sm:px-3">
+                <Search className="mr-1.5 h-3.5 w-3.5 flex-shrink-0 text-white/55 sm:mr-2 sm:h-4 sm:w-4" />
                 <input
                   type="text"
                   value={query}
@@ -238,7 +238,7 @@ export function Navbar({
                     setOpenDropdown(true);
                   }}
                   placeholder={t.nav.searchPlaceholder}
-                  className="w-24 bg-transparent text-xs text-white placeholder:text-white/45 focus:outline-none sm:w-32 xl:w-44 sm:text-sm"
+                  className="w-full min-w-0 bg-transparent text-xs text-white placeholder:text-white/45 focus:outline-none sm:w-32 sm:text-sm xl:w-44"
                 />
                 {query && (
                   <button
@@ -248,7 +248,7 @@ export function Navbar({
                       setResults([]);
                     }}
                     aria-label="Clear search"
-                    className="ml-1 text-white/50 hover:text-white"
+                    className="ml-1 flex-shrink-0 text-white/50 hover:text-white"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -257,7 +257,7 @@ export function Navbar({
 
               {/* Search Dropdown */}
               {openDropdown && query.trim().length > 0 && (
-                <div className="glass-panel absolute right-0 top-12 z-50 w-[310px] overflow-hidden rounded-2xl shadow-2xl sm:w-[390px]">
+                <div className="absolute inset-x-0 top-[calc(100%+0.625rem)] z-50 overflow-hidden rounded-2xl border border-white/15 bg-[#0e0e16] shadow-[0_24px_64px_rgba(0,0,0,0.92)] ring-1 ring-white/10 sm:inset-x-auto sm:right-0 sm:top-12 sm:w-[390px]">
                   <div className="flex items-center justify-between border-b border-white/10 px-3 py-2.5">
                     <div className="flex items-center gap-1.5">
                       {(["all", "movie", "tv"] as const).map((f) => (

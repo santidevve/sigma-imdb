@@ -113,13 +113,13 @@ export function NotificationsPopover({
   const supported = isNotificationSupported();
 
   return (
-    <div ref={boxRef} className="relative">
+    <div ref={boxRef} className="flex-shrink-0 sm:relative">
       <button
         type="button"
         onClick={() => setOpen((p) => !p)}
         aria-label={t.notifications.title}
         title={t.notifications.title}
-        className={`relative flex h-8 w-8 items-center justify-center rounded-full transition ${
+        className={`relative flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full transition ${
           open
             ? "bg-[#f5c518] text-[#09090d]"
             : "bg-white/8 text-white/85 ring-1 ring-white/10 hover:bg-white/15 hover:text-white"
@@ -138,18 +138,18 @@ export function NotificationsPopover({
       </button>
 
       {open && (
-        <div className="glass-panel absolute right-0 top-12 z-50 w-[min(360px,calc(100vw-1.5rem))] overflow-hidden rounded-2xl shadow-2xl ring-1 ring-white/15 sm:w-[370px]">
+        <div className="absolute inset-x-0 top-[calc(100%+0.625rem)] z-50 overflow-hidden rounded-2xl border border-white/15 bg-[#0e0e16] shadow-[0_24px_64px_rgba(0,0,0,0.92)] ring-1 ring-white/10 sm:inset-x-auto sm:right-0 sm:top-12 sm:w-[370px]">
           {/* Header */}
           <div className="border-b border-white/10 px-4 py-3.5">
             <div className="flex items-center justify-between gap-2">
-              <div>
+              <div className="min-w-0">
                 <h3 className="text-sm font-extrabold text-white">
                   {t.notifications.title}
                 </h3>
                 <p className="text-[11px] text-white/55">{t.notifications.subtitle}</p>
               </div>
               <span
-                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                className={`inline-flex flex-shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
                   hasSub && notificationsEnabled
                     ? "bg-emerald-400/15 text-emerald-300 ring-1 ring-emerald-400/30"
                     : "bg-white/8 text-white/60"
@@ -225,7 +225,7 @@ export function NotificationsPopover({
           </div>
 
           {/* Sub-Tabs */}
-          <div className="flex items-center justify-between border-b border-white/10 px-3 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -264,7 +264,7 @@ export function NotificationsPopover({
           </div>
 
           {/* Body List */}
-          <div className="max-h-72 overflow-y-auto p-2.5">
+          <div className="max-h-[min(18rem,calc(100dvh-20rem))] overflow-y-auto p-2.5 sm:max-h-72">
             {tab === "alerts" ? (
               alerts.length === 0 ? (
                 <p className="px-3 py-8 text-center text-xs leading-relaxed text-white/50">

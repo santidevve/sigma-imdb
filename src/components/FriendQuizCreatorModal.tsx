@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Check,
   ExternalLink,
@@ -16,13 +16,15 @@ import {
   getFriendQuizAttempts,
   getUserFriendQuizzes,
 } from "@/lib/firebase";
-import { generateFriendQuizQuestions } from "@/lib/friend-quiz";
+import { generateFriendQuizQuestions, isRealPosterUrl } from "@/lib/friend-quiz";
 import { UI_TEXT } from "@/lib/i18n";
 import { computeArchetype } from "@/lib/personalization";
 import type {
   AuthUserInfo,
+  CatalogItem,
   FriendQuiz,
   FriendQuizAttempt,
+  HomeCatalogResponse,
   LanguageCode,
   UserProfile,
 } from "@/lib/types";
@@ -32,6 +34,7 @@ interface FriendQuizCreatorModalProps {
   displayName: string;
   profile: UserProfile;
   lang: LanguageCode;
+  catalogItems?: CatalogItem[];
   onClose: () => void;
 }
 
@@ -40,6 +43,7 @@ export function FriendQuizCreatorModal({
   displayName,
   profile,
   lang,
+  catalogItems = [],
   onClose,
 }: FriendQuizCreatorModalProps) {
   const t = UI_TEXT[lang];
@@ -51,10 +55,47 @@ export function FriendQuizCreatorModal({
   const [refreshingBoard, setRefreshingBoard] = useState(false);
   const [copied, setCopied] = useState(false);
 
+  const catalogItemsRef = useRef<CatalogItem[]>(catalogItems);
+  useEffect(() => {
+    catalogItemsRef.current = catalogItems;
+  }, [catalogItems]);
+
+  const resolveLiveCatalogPool = useCallback(async (): Promise<CatalogItem[]> => {
+    const current = catalogItemsRef.current;
+    const realPosterCount = current.filter((item) => isRealPosterUrl(item.posterUrl)).length;
+    if (realPosterCount >= 8) {
+      return current;
+    }
+
+    try {
+      const res = await fetch(`/api/home?lang=${lang}&kids=false`);
+      if (res.ok) {
+        const data = (await res.json()) as HomeCatalogResponse;
+        const fetched = [
+          ...(data.hero ?? []),
+          ...(data.rows?.flatMap((row) => row.items) ?? []),
+        ];
+        if (fetched.length > 0) {
+          return [...current, ...fetched];
+        }
+      }
+    } catch {
+      // Fall back to whatever catalog items are already available
+    }
+    return current;
+  }, [lang]);
+
   const buildAndSaveQuiz = useCallback(
     async (existingId?: string, existingCreatedAt?: number) => {
       const archetype = computeArchetype(profile);
-      const questions = generateFriendQuizQuestions(profile, displayName, lang);
+      const liveCatalog = await resolveLiveCatalogPool();
+      const questions = generateFriendQuizQuestions(
+        profile,
+        displayName,
+        lang,
+        Math.random,
+        liveCatalog
+      );
       return createOrUpdateFriendQuiz(user.uid, {
         id: existingId,
         createdAt: existingCreatedAt,
@@ -66,7 +107,7 @@ export function FriendQuizCreatorModal({
         questions,
       });
     },
-    [displayName, lang, profile, user.uid]
+    [displayName, lang, profile, resolveLiveCatalogPool, user.uid]
   );
 
   const loadOrCreateQuiz = useCallback(async () => {
