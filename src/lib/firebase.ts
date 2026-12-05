@@ -31,8 +31,15 @@ import {
 import type {
   AuthUserInfo,
   CatalogItem,
+  FriendQuiz,
+  FriendQuizAttempt,
+  FriendQuizQuestion,
+  LanguageCode,
   MatchRoom,
   MoodId,
+  PushReminderRecord,
+  PushSubscriptionRecord,
+  ReleaseReminder,
   SharedList,
   UserProfile,
 } from "./types";
@@ -153,6 +160,16 @@ export async function signOutUser(): Promise<void> {
   await signOut(fb.auth);
 }
 
+export async function getCurrentUserIdToken(): Promise<string | null> {
+  const fb = ensureFirebase();
+  if (!fb || !fb.auth.currentUser) return null;
+  try {
+    return await fb.auth.currentUser.getIdToken();
+  } catch {
+    return null;
+  }
+}
+
 export async function loadUserProfile(uid: string): Promise<UserProfile | null> {
   const local = readLocalProfile(uid);
   const fb = ensureFirebase();
@@ -179,6 +196,9 @@ export async function saveUserProfile(uid: string, profile: UserProfile): Promis
     favoriteTitles: (profile.favoriteTitles || []).slice(0, 10),
     watchlist: (profile.watchlist || []).slice(0, 100),
     recentTrailers: (profile.recentTrailers || []).slice(0, 20),
+    watchedHistory: (profile.watchedHistory || []).slice(0, 200),
+    releaseReminders: (profile.releaseReminders || []).slice(0, 50),
+    notificationsEnabled: Boolean(profile.notificationsEnabled),
     onboardingCompleted: Boolean(profile.onboardingCompleted),
     lang: profile.lang ?? "es",
     kidsMode: Boolean(profile.kidsMode),
@@ -471,5 +491,246 @@ export async function recordMatchSwipe(
       status: hostDone && guestDone ? "finished" : "active",
       updatedAt: Date.now(),
     });
+  }
+}
+
+// ============================================================================
+// FRIEND QUIZZES ("¿Qué tan bien me conoces?") - friendQuizzes/{quizId}
+// ============================================================================
+
+const LOCAL_QUIZZES_PREFIX = "sigmaimdb_friend_quizzes_v1_";
+
+function readLocalQuizzes(uid: string): FriendQuiz[] {
+  try {
+    const raw = localStorage.getItem(`${LOCAL_QUIZZES_PREFIX}${uid}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as FriendQuiz[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalQuizzes(uid: string, quizzes: FriendQuiz[]): void {
+  try {
+    localStorage.setItem(`${LOCAL_QUIZZES_PREFIX}${uid}`, JSON.stringify(quizzes));
+  } catch {}
+}
+
+function sanitizeQuizQuestions(questions: FriendQuizQuestion[]): FriendQuizQuestion[] {
+  return questions.slice(0, 5).map((q, idx) => ({
+    id: (q.id || `q-${idx + 1}`).slice(0, 40),
+    kind: q.kind,
+    prompt: q.prompt.trim().slice(0, 200),
+    options: q.options.slice(0, 4).map((opt) => {
+      const clean: { label: string; sublabel?: string; posterUrl?: string } = {
+        label: opt.label.trim().slice(0, 120),
+      };
+      if (opt.sublabel) clean.sublabel = opt.sublabel.trim().slice(0, 60);
+      if (opt.posterUrl) clean.posterUrl = opt.posterUrl.trim().slice(0, 500);
+      return clean;
+    }),
+    correctIndex: Math.max(0, Math.min(3, Math.floor(q.correctIndex))),
+  }));
+}
+
+export async function createOrUpdateFriendQuiz(
+  ownerId: string,
+  input: {
+    id?: string;
+    ownerName: string;
+    archetypeNameEs: string;
+    archetypeNameEn: string;
+    archetypeBadge: string;
+    lang: LanguageCode;
+    questions: FriendQuizQuestion[];
+    createdAt?: number;
+  }
+): Promise<FriendQuiz> {
+  const now = Date.now();
+  const id = input.id && input.id.length >= 6 ? input.id : randomShortId(8);
+  const quiz: FriendQuiz = {
+    id,
+    ownerId,
+    ownerName: (input.ownerName || "SigmaIMDb").trim().slice(0, 100) || "SigmaIMDb",
+    archetypeNameEs: input.archetypeNameEs.trim().slice(0, 100),
+    archetypeNameEn: input.archetypeNameEn.trim().slice(0, 100),
+    archetypeBadge: input.archetypeBadge.trim().slice(0, 40),
+    lang: input.lang,
+    questions: sanitizeQuizQuestions(input.questions),
+    createdAt: input.createdAt ?? now,
+    updatedAt: now,
+  };
+
+  const existing = readLocalQuizzes(ownerId).filter((q) => q.id !== id);
+  writeLocalQuizzes(ownerId, [quiz, ...existing]);
+
+  const fb = ensureFirebase();
+  if (fb) {
+    await setDoc(doc(fb.db, "friendQuizzes", id), quiz);
+  }
+  return quiz;
+}
+
+export async function getUserFriendQuizzes(uid: string): Promise<FriendQuiz[]> {
+  const local = readLocalQuizzes(uid);
+  const fb = ensureFirebase();
+  if (!fb) return local;
+
+  try {
+    const q = query(collection(fb.db, "friendQuizzes"), where("ownerId", "==", uid));
+    const snap = await getDocs(q);
+    const quizzes = snap.docs
+      .map((d) => d.data() as FriendQuiz)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    writeLocalQuizzes(uid, quizzes);
+    return quizzes;
+  } catch {
+    return local;
+  }
+}
+
+export async function getFriendQuizById(quizId: string): Promise<FriendQuiz | null> {
+  const fb = ensureFirebase();
+  if (!fb) return null;
+  try {
+    const snap = await getDoc(doc(fb.db, "friendQuizzes", quizId));
+    return snap.exists() ? (snap.data() as FriendQuiz) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function submitFriendQuizAttempt(
+  quizId: string,
+  input: {
+    friendName: string;
+    score: number;
+    total: number;
+  }
+): Promise<FriendQuizAttempt> {
+  const safeTotal = Math.max(3, Math.min(5, Math.round(input.total)));
+  const safeScore = Math.max(0, Math.min(safeTotal, Math.round(input.score)));
+  const percentage = Math.round((safeScore / safeTotal) * 100);
+  const id = `${Date.now().toString(36)}-${randomShortId(6)}`;
+
+  const attempt: FriendQuizAttempt = {
+    id,
+    quizId,
+    friendName: input.friendName.trim().slice(0, 50) || "Amigo",
+    score: safeScore,
+    total: safeTotal,
+    percentage,
+    createdAt: Date.now(),
+  };
+
+  const fb = ensureFirebase();
+  if (fb) {
+    await setDoc(doc(fb.db, "friendQuizzes", quizId, "attempts", id), attempt);
+  }
+  return attempt;
+}
+
+export async function getFriendQuizAttempts(quizId: string): Promise<FriendQuizAttempt[]> {
+  const fb = ensureFirebase();
+  if (!fb) return [];
+  try {
+    const snap = await getDocs(collection(fb.db, "friendQuizzes", quizId, "attempts"));
+    return snap.docs
+      .map((d) => d.data() as FriendQuizAttempt)
+      .sort((a, b) => b.percentage - a.percentage || b.score - a.score || a.createdAt - b.createdAt);
+  } catch {
+    return [];
+  }
+}
+
+export async function deleteFriendQuiz(ownerId: string, quizId: string): Promise<void> {
+  const existing = readLocalQuizzes(ownerId).filter((q) => q.id !== quizId);
+  writeLocalQuizzes(ownerId, existing);
+  const fb = ensureFirebase();
+  if (fb) {
+    await deleteDoc(doc(fb.db, "friendQuizzes", quizId));
+  }
+}
+
+// ============================================================================
+// SERVER WEB PUSH SUBSCRIPTIONS & RELEASE REMINDER QUEUE
+// ============================================================================
+
+export async function savePushSubscription(
+  uid: string,
+  sub: { endpoint: string; p256dh: string; auth: string },
+  lang: LanguageCode
+): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) return;
+
+  const record: PushSubscriptionRecord = {
+    uid,
+    endpoint: sub.endpoint.slice(0, 2048),
+    p256dh: sub.p256dh.slice(0, 512),
+    auth: sub.auth.slice(0, 512),
+    lang,
+    updatedAt: Date.now(),
+  };
+
+  await setDoc(doc(fb.db, "pushSubscriptions", uid), record);
+}
+
+export async function deletePushSubscription(uid: string): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) return;
+  try {
+    await deleteDoc(doc(fb.db, "pushSubscriptions", uid));
+  } catch {
+    // Ignore if already absent
+  }
+}
+
+export function buildPushReminderDocId(uid: string, mediaType: string, mediaId: number): string {
+  return `${uid}_${mediaType}_${mediaId}`.slice(0, 160);
+}
+
+export async function upsertPushReminder(
+  uid: string,
+  reminder: ReleaseReminder,
+  lang: LanguageCode
+): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) return;
+  const docId = buildPushReminderDocId(uid, reminder.mediaType, reminder.id);
+  const record: PushReminderRecord = {
+    id: docId,
+    uid,
+    mediaId: reminder.id,
+    mediaType: reminder.mediaType,
+    title: reminder.title.trim().slice(0, 200) || "Title",
+    posterUrl: (reminder.posterUrl || "").slice(0, 1000),
+    releaseDate: reminder.releaseDate,
+    notified: Boolean(reminder.notified),
+    lang,
+    createdAt: reminder.createdAt,
+    updatedAt: Date.now(),
+  };
+
+  try {
+    await setDoc(doc(fb.db, "pushReminders", docId), record);
+  } catch {
+    // Local profile still preserves reminder
+  }
+}
+
+export async function deletePushReminder(
+  uid: string,
+  mediaType: string,
+  mediaId: number
+): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) return;
+  const docId = buildPushReminderDocId(uid, mediaType, mediaId);
+  try {
+    await deleteDoc(doc(fb.db, "pushReminders", docId));
+  } catch {
+    // Ignore if already absent
   }
 }

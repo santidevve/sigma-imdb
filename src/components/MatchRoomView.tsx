@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import {
   createMatchRoom,
+  getCurrentUserIdToken,
   joinMatchRoom,
   recordMatchSwipe,
   subscribeToMatchRoom,
@@ -40,6 +41,13 @@ interface MatchRoomViewProps {
   kidsMode: boolean;
   onWatchTrailer: (item: CatalogItem) => void;
   onOpenDetail: (item: CatalogItem) => void;
+  onMatchNotification?: (payload: {
+    type: "match_join" | "match_mutual";
+    title: string;
+    body: string;
+    url: string;
+    tag: string;
+  }) => void;
 }
 
 export function MatchRoomView({
@@ -51,6 +59,7 @@ export function MatchRoomView({
   kidsMode,
   onWatchTrailer,
   onOpenDetail,
+  onMatchNotification,
 }: MatchRoomViewProps) {
   const t = UI_TEXT[lang];
   const [lobbyTab, setLobbyTab] = useState<"create" | "join">(
@@ -70,6 +79,30 @@ export function MatchRoomView({
   const [dragX, setDragX] = useState(0);
   const dragStartRef = useRef<number | null>(null);
   const prevMatchCountRef = useRef(0);
+  const prevGuestUidRef = useRef<string | null>(null);
+
+  const notifyServerMatchPush = async (body: {
+    roomCode: string;
+    event: "join" | "match";
+    actorName?: string;
+    titleName?: string;
+    itemKey?: string;
+  }) => {
+    try {
+      const token = await getCurrentUserIdToken();
+      if (!token) return;
+      await fetch("/api/push/match", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body),
+      });
+    } catch {
+      // Non-blocking best-effort server push
+    }
+  };
 
   // Subscribe to Firestore real-time updates for active room
   useEffect(() => {
@@ -80,6 +113,37 @@ export function MatchRoomView({
     return () => unsubscribe();
   }, [activeCode]);
 
+  // Notify host when a guest joins their room in real time
+  useEffect(() => {
+    if (!room) {
+      prevGuestUidRef.current = null;
+      return;
+    }
+    const prevGuest = prevGuestUidRef.current;
+    if (
+      room.hostUid === user.uid &&
+      !prevGuest &&
+      room.guestUid &&
+      room.guestUid !== user.uid
+    ) {
+      const guestLabel = room.guestName || (lang === "es" ? "Tu invitado" : "Your guest");
+      onMatchNotification?.({
+        type: "match_join",
+        title:
+          lang === "es"
+            ? `🎬 ${guestLabel} se unió a tu sala Match`
+            : `🎬 ${guestLabel} joined your Match room`,
+        body:
+          lang === "es"
+            ? `Sala ${room.code} lista para deslizar juntos.`
+            : `Room ${room.code} is ready to swipe together.`,
+        url: `/?match=${encodeURIComponent(room.code)}`,
+        tag: `match-join-${room.code}`,
+      });
+    }
+    prevGuestUidRef.current = room.guestUid;
+  }, [room, user.uid, lang, onMatchNotification]);
+
   const commonMatches = useMemo(() => {
     if (!room) return [];
     const guestSet = new Set(room.guestLikes);
@@ -89,16 +153,29 @@ export function MatchRoomView({
     });
   }, [room]);
 
-  // Trigger celebration when a brand-new mutual match happens
+  // Trigger celebration & PWA alert when a brand-new mutual match happens
   useEffect(() => {
     if (commonMatches.length > prevMatchCountRef.current) {
       const newest = commonMatches[commonMatches.length - 1];
-      if (newest) {
+      if (newest && room) {
         Promise.resolve().then(() => setCelebratingMatch(newest));
+        onMatchNotification?.({
+          type: "match_mutual",
+          title:
+            lang === "es"
+              ? `💛 ¡MATCH en Sala ${room.code}!`
+              : `💛 IT'S A MATCH in Room ${room.code}!`,
+          body:
+            lang === "es"
+              ? `Ambos eligieron "${newest.title}" para ver hoy.`
+              : `You both picked "${newest.title}" for tonight.`,
+          url: `/?match=${encodeURIComponent(room.code)}`,
+          tag: `match-mutual-${room.code}-${newest.mediaType}-${newest.id}`,
+        });
       }
     }
     prevMatchCountRef.current = commonMatches.length;
-  }, [commonMatches]);
+  }, [commonMatches, room, lang, onMatchNotification]);
 
   const handleCreateRoom = async () => {
     setError(null);
@@ -148,8 +225,16 @@ export function MatchRoomView({
     try {
       const joined = await joinMatchRoom(cleaned, user.uid, displayName);
       prevMatchCountRef.current = 0;
+      prevGuestUidRef.current = joined.guestUid;
       setRoom(joined);
       setActiveCode(joined.code);
+      if (joined.guestUid === user.uid && joined.hostUid !== user.uid) {
+        void notifyServerMatchPush({
+          roomCode: joined.code,
+          event: "join",
+          actorName: displayName,
+        });
+      }
     } catch (err) {
       const msg = (err as Error)?.message;
       if (msg === "ROOM_NOT_FOUND") setError(t.match.roomNotFound);
@@ -204,8 +289,18 @@ export function MatchRoomView({
   const handleSwipe = async (liked: boolean) => {
     if (!room || !currentCard) return;
     const key = `${currentCard.mediaType}-${currentCard.id}`;
+    const partnerLikes = isHost ? room.guestLikes : room.hostLikes;
+    const createsMutualMatch = liked && partnerLikes.includes(key);
     setDragX(0);
     await recordMatchSwipe(room, user.uid, key, liked);
+    if (createsMutualMatch) {
+      void notifyServerMatchPush({
+        roomCode: room.code,
+        event: "match",
+        titleName: currentCard.title,
+        itemKey: key,
+      });
+    }
   };
 
   // =========================================================================

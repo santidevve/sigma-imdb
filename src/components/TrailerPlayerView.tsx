@@ -4,9 +4,13 @@ import { useState } from "react";
 import {
   ArrowLeft,
   Award,
+  Bell,
+  BellRing,
   Check,
+  CheckCircle2,
   Clock,
   ExternalLink,
+  Eye,
   Film,
   Minimize2,
   Play,
@@ -16,7 +20,13 @@ import {
   X,
 } from "lucide-react";
 import { UI_TEXT } from "@/lib/i18n";
-import type { CatalogItem, LanguageCode, TitleDetail } from "@/lib/types";
+import type {
+  CatalogItem,
+  LanguageCode,
+  MediaType,
+  TitleDetail,
+  WatchedEntry,
+} from "@/lib/types";
 import { MediaCard } from "./MediaCard";
 
 interface TrailerPlayerViewProps {
@@ -28,6 +38,11 @@ interface TrailerPlayerViewProps {
   lang: LanguageCode;
   isInWatchlist: (item: CatalogItem) => boolean;
   onToggleWatchlist: (item: CatalogItem) => void;
+  watchedEntry?: WatchedEntry | null;
+  onSaveWatched?: (item: CatalogItem, detail: TitleDetail | null, userRating?: number) => void;
+  onRemoveWatched?: (mediaType: MediaType, id: number) => void;
+  hasReleaseReminder?: boolean;
+  onToggleReleaseReminder?: (item: CatalogItem) => void;
   onPlayRelated: (item: CatalogItem) => void;
   onSelectRelatedInfo: (item: CatalogItem) => void;
   onBack: () => void;
@@ -43,6 +58,11 @@ export function TrailerPlayerView({
   lang,
   isInWatchlist,
   onToggleWatchlist,
+  watchedEntry,
+  onSaveWatched,
+  onRemoveWatched,
+  hasReleaseReminder,
+  onToggleReleaseReminder,
   onPlayRelated,
   onSelectRelatedInfo,
   onBack,
@@ -298,8 +318,101 @@ export function TrailerPlayerView({
               {saved ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
               <span>{saved ? t.modal.removeFromList : t.modal.addToList}</span>
             </button>
+
+            {onSaveWatched && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (watchedEntry && onRemoveWatched) {
+                    onRemoveWatched(activeData.mediaType, activeData.id);
+                  } else {
+                    onSaveWatched(activeData, detail);
+                  }
+                }}
+                className={`inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold transition ${
+                  watchedEntry
+                    ? "bg-[#f5c518]/20 text-[#f5c518] ring-1 ring-[#f5c518]/50"
+                    : "bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/18"
+                }`}
+              >
+                {watchedEntry ? (
+                  <CheckCircle2 className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4 text-[#f5c518]" />
+                )}
+                <span>
+                  {watchedEntry
+                    ? watchedEntry.userRating
+                      ? `${t.watched.watchedDone} · ★ ${watchedEntry.userRating}`
+                      : t.watched.watchedDone
+                    : t.watched.markWatched}
+                </span>
+              </button>
+            )}
+
+            {onToggleReleaseReminder && (
+              <button
+                type="button"
+                onClick={() => onToggleReleaseReminder(activeData)}
+                className={`inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold transition ${
+                  hasReleaseReminder
+                    ? "bg-amber-400/20 text-amber-200 ring-1 ring-amber-400/50"
+                    : "bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/18"
+                }`}
+              >
+                {hasReleaseReminder ? (
+                  <BellRing className="h-4 w-4 text-[#f5c518]" />
+                ) : (
+                  <Bell className="h-4 w-4 text-[#f5c518]" />
+                )}
+                <span>
+                  {hasReleaseReminder
+                    ? t.watched.reminderActive
+                    : t.watched.remindRelease}
+                </span>
+              </button>
+            )}
           </div>
         </div>
+
+        {watchedEntry && onSaveWatched && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#f5c518]/10 px-4 py-3 ring-1 ring-[#f5c518]/30">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-[#f5c518]">
+                {t.watched.yourScore}:
+              </span>
+              <div className="flex flex-wrap items-center gap-1">
+                {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((score) => {
+                  const active = watchedEntry.userRating === score;
+                  return (
+                    <button
+                      key={score}
+                      type="button"
+                      onClick={() => onSaveWatched(activeData, detail, score)}
+                      className={`flex h-7 w-7 items-center justify-center rounded-lg text-xs font-extrabold transition ${
+                        active
+                          ? "bg-[#f5c518] text-[#09090d] shadow-sm shadow-[#f5c518]/40"
+                          : "bg-black/40 text-white/75 hover:bg-white/15 hover:text-white"
+                      }`}
+                    >
+                      {score}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {onRemoveWatched && (
+              <button
+                type="button"
+                onClick={() => onRemoveWatched(activeData.mediaType, activeData.id)}
+                className="text-xs font-bold text-white/55 hover:text-red-300"
+              >
+                {t.watched.removeWatched}
+              </button>
+            )}
+          </div>
+        )}
 
         {detail?.awards && (
           <div className="flex items-center gap-2.5 rounded-2xl bg-[#f5c518]/10 px-4 py-3 text-xs font-semibold text-[#f5c518] ring-1 ring-[#f5c518]/25 sm:text-sm">

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "src/app/api/schedules/release-reminders/route.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ]
+    }
+  },
+  "schedules": {
+    "daily-release-reminders": {
+      "schedule": "0 13 * * *",
+      "function": "api/schedules/release-reminders",
+      "jitter": 15
+    }
+  }
+}

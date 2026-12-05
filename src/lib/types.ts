@@ -169,6 +169,102 @@ export interface AuthUserInfo {
   isAnonymous: boolean;
 }
 
+export interface WatchedEntry {
+  id: number;
+  mediaType: MediaType;
+  title: string;
+  posterUrl: string;
+  releaseYear: string;
+  rating: number;
+  userRating?: number;
+  runtime: number;
+  director?: string;
+  genreIds: number[];
+  watchedAt: number;
+}
+
+export interface ReleaseReminder {
+  id: number;
+  mediaType: MediaType;
+  title: string;
+  posterUrl: string;
+  releaseDate: string; // YYYY-MM-DD
+  notified: boolean;
+  createdAt: number;
+}
+
+export interface FriendQuizOption {
+  label: string;
+  sublabel?: string;
+  posterUrl?: string;
+}
+
+export interface FriendQuizQuestion {
+  id: string;
+  kind: "archetype" | "mood" | "favorite" | "trait" | "genre";
+  prompt: string;
+  options: FriendQuizOption[];
+  correctIndex: number;
+}
+
+export interface FriendQuiz {
+  id: string;
+  ownerId: string;
+  ownerName: string;
+  archetypeNameEs: string;
+  archetypeNameEn: string;
+  archetypeBadge: string;
+  lang: LanguageCode;
+  questions: FriendQuizQuestion[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface FriendQuizAttempt {
+  id: string;
+  quizId: string;
+  friendName: string;
+  score: number;
+  total: number;
+  percentage: number;
+  createdAt: number;
+}
+
+export type AppNotificationType = "release" | "match_join" | "match_mutual" | "system";
+
+export interface AppNotification {
+  id: string;
+  type: AppNotificationType;
+  title: string;
+  body: string;
+  url?: string;
+  createdAt: number;
+  read: boolean;
+}
+
+export interface PushSubscriptionRecord {
+  uid: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  lang: LanguageCode;
+  updatedAt: number;
+}
+
+export interface PushReminderRecord {
+  id: string;
+  uid: string;
+  mediaId: number;
+  mediaType: MediaType;
+  title: string;
+  posterUrl: string;
+  releaseDate: string; // YYYY-MM-DD
+  notified: boolean;
+  lang: LanguageCode;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface UserProfile {
   displayName: string;
   mood: MoodId;
@@ -176,6 +272,9 @@ export interface UserProfile {
   favoriteTitles: FavoriteTitleSeed[];
   watchlist?: CatalogItem[];
   recentTrailers?: CatalogItem[];
+  watchedHistory?: WatchedEntry[];
+  releaseReminders?: ReleaseReminder[];
+  notificationsEnabled?: boolean;
   onboardingCompleted: boolean;
   lang?: LanguageCode;
   kidsMode?: boolean;

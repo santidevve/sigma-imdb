@@ -21,6 +21,9 @@ rules_version = '2';
 //   - favoriteTitles: list (optional, 0..10 items) - onboarding favorite titles
 //   - watchlist: list (optional, 0..100 items) - saved CatalogItem entries
 //   - recentTrailers: list (optional, 0..20 items) - recently watched trailers
+//   - watchedHistory: list (optional, 0..200 items) - watched titles with runtime, director & personal rating
+//   - releaseReminders: list (optional, 0..50 items) - release date reminders
+//   - notificationsEnabled: bool (optional) - user push/reminder opt-in state
 //   - onboardingCompleted: bool (optional) - onboarding completion flag
 //   - lang: string (optional, enum: 'es' | 'en') - UI language preference
 //   - kidsMode: bool (optional) - kids-safe catalog filter preference
@@ -32,42 +35,76 @@ rules_version = '2';
 //                 allowed for /list/{listId} sharing), owner get/list (filtered
 //                 by ownerId == auth.uid), owner create/update/delete.
 // Fields (all required; unknown fields denied; id/ownerId/createdAt immutable):
-//   - id: string (required, 1..64 chars, immutable, == listId) - list identifier
-//   - ownerId: string (required, 1..128 chars, immutable) - owner Firebase UID
-//   - ownerName: string (required, 0..100 chars) - denormalized display name
-//   - title: string (required, 1..80 chars) - collection title
-//   - description: string (required, 0..300 chars) - collection description
-//   - emoji: string (required, 0..12 chars) - icon emoji
-//   - isPublic: bool (required) - whether publicly fetchable by listId
-//   - items: list (required, 0..60 items) - CatalogItem entries
-//   - createdAt: number (required, >= 0, immutable) - creation epoch ms
-//   - updatedAt: number (required, >= 0) - last update epoch ms
+//   - id, ownerId, ownerName, title, description, emoji, isPublic, items, createdAt, updatedAt
 //
 // Collection: matchRooms
 // Document ID: {roomCode} (4..8 chars, must match data.code)
-// Access Pattern: Authenticated single-doc get (for opening/subscribing by code),
-//                 collection listing strictly forbidden, host creates/deletes,
-//                 host updates host swipes/status, non-host guest joins once
-//                 when guestUid == null, joined guest updates guest swipes/status.
-// Fields (all required; unknown fields denied; code/hostUid/deck/createdAt/
-//         mood/mediaType/maxRuntime immutable on update):
-//   - code: string (required, 4..8 chars, immutable, == roomCode) - room code
-//   - hostUid: string (required, 1..128 chars, immutable) - host Firebase UID
-//   - hostName: string (required, 0..100 chars) - host display name
-//   - guestUid: string (1..128 chars) | null (required) - guest Firebase UID
-//   - guestName: string (0..100 chars) | null (required) - guest display name
-//   - mood: string (required, immutable, enum: 'adrenaline' | 'mindbender' |
-//                   'comfort' | 'emotional' | 'dark' | 'fantasy')
-//   - mediaType: string (required, immutable, enum: 'movie' | 'tv' | 'all')
-//   - maxRuntime: number (30..300) | null (required, immutable)
-//   - deck: list (required, 1..20 items, immutable) - CatalogItem swipe deck
-//   - hostLikes: list (required, 0..20 items) - item keys liked by host
-//   - hostPasses: list (required, 0..20 items) - item keys passed by host
-//   - guestLikes: list (required, 0..20 items) - item keys liked by guest
-//   - guestPasses: list (required, 0..20 items) - item keys passed by guest
-//   - status: string (required, enum: 'waiting' | 'active' | 'finished')
-//   - createdAt: number (required, >= 0, immutable) - creation epoch ms
-//   - updatedAt: number (required, >= 0) - last update epoch ms
+// Access Pattern: Authenticated single-doc get, collection listing forbidden,
+//                 host creates/deletes, host/guest scoped updates.
+// Fields: code, hostUid, hostName, guestUid, guestName, mood, mediaType,
+//         maxRuntime, deck, hostLikes, hostPasses, guestLikes, guestPasses,
+//         status, createdAt, updatedAt
+//
+// Collection: friendQuizzes
+// Document ID: {quizId} (6..32 chars, must match data.id)
+// Access Pattern: Public single-doc get by quizId (for /quiz/{quizId} sharing
+//                 without login; contains zero PII), owner list (filtered by
+//                 ownerId == auth.uid), owner create/update/delete.
+// Fields (all required; unknown fields denied; id/ownerId/createdAt immutable):
+//   - id: string (required, 6..32 chars, immutable, == quizId)
+//   - ownerId: string (required, 1..128 chars, immutable)
+//   - ownerName: string (required, 1..100 chars)
+//   - archetypeNameEs: string (required, 1..100 chars)
+//   - archetypeNameEn: string (required, 1..100 chars)
+//   - archetypeBadge: string (required, 1..40 chars)
+//   - lang: string (required, enum: 'es' | 'en')
+//   - questions: list (required, 3..5 validated FriendQuizQuestion maps)
+//   - createdAt: number (required, >= 0, immutable)
+//   - updatedAt: number (required, >= 0)
+//
+// Subcollection: friendQuizzes/{quizId}/attempts/{attemptId}
+// Document ID: {attemptId} (8..64 chars, must match data.id)
+// Access Pattern: Public read & validated create when parent quiz exists
+//                 (allows friends without login to play and post to leaderboard);
+//                 updates forbidden (immutable attempts); quiz owner may delete.
+// Fields (all required; unknown fields denied):
+//   - id: string (required, 8..64 chars, == attemptId)
+//   - quizId: string (required, 6..32 chars, == quizId)
+//   - friendName: string (required, 1..50 chars)
+//   - score: int (required, 0..5, <= total)
+//   - total: int (required, 3..5)
+//   - percentage: int (required, 0..100)
+//   - createdAt: number (required, >= 0)
+//
+// Collection: pushSubscriptions
+// Document ID: {uid} (matches owner UID)
+// Access Pattern: Owner get/create/update/delete; dedicated server Push Worker
+//                 get & delete (for sending Web Push and pruning 410 endpoints).
+//                 Collection listing strictly forbidden. Zero PII stored.
+// Fields (all required; unknown fields denied; uid immutable):
+//   - uid: string (required, 1..128 chars, immutable, == uid)
+//   - endpoint: string (required, 10..2048 chars, https:// URL)
+//   - p256dh: string (required, 10..512 chars)
+//   - auth: string (required, 10..512 chars)
+//   - lang: string (required, enum: 'es' | 'en')
+//   - updatedAt: number (required, >= 0)
+//
+// Collection: pushReminders
+// Document ID: {reminderId} (1..160 chars, must match data.id)
+// Access Pattern: Owner CRUD; dedicated server Push Worker read/list & update
+//                 ONLY ['notified', 'updatedAt'] setting notified == true.
+// Fields (all required; unknown fields denied; id/uid/mediaId/mediaType/createdAt immutable):
+//   - id: string (required, 1..160 chars, immutable, == reminderId)
+//   - uid: string (required, 1..128 chars, immutable)
+//   - mediaId: int (required, > 0, immutable)
+//   - mediaType: string (required, enum: 'movie' | 'tv', immutable)
+//   - title: string (required, 1..200 chars)
+//   - posterUrl: string (required, 0..1000 chars)
+//   - releaseDate: string (required, YYYY-MM-DD format)
+//   - notified: bool (required)
+//   - lang: string (required, enum: 'es' | 'en')
+//   - createdAt: number (required, >= 0, immutable)
+//   - updatedAt: number (required, >= 0)
 //
 // ===============================================================
 
@@ -87,6 +124,11 @@ service cloud.firestore {
     // Check if the authenticated user owns the document at {userId}.
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check if the caller is the dedicated server-side Web Push worker account.
+    function isPushWorker() {
+      return isAuthenticated() && request.auth.uid == 'rlJl6eO7h6YpP9SFOLcY4QSNfCD3';
     }
 
     // Ensure the document contains only explicitly permitted fields.
@@ -117,6 +159,16 @@ service cloud.firestore {
     // Validate a nullable string value with strict min/max length bounds.
     function isValidNullableString(val, minLen, maxLen) {
       return val == null || isValidString(val, minLen, maxLen);
+    }
+
+    // Validate an HTTPS URL string with strict length bounds.
+    function isValidHttpsUrl(val, minLen, maxLen) {
+      return isValidString(val, minLen, maxLen) && val.matches('^https://.*');
+    }
+
+    // Validate an ISO calendar date string (YYYY-MM-DD).
+    function isValidCalendarDate(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
     }
 
     // Validate a required list value with strict min/max item count bounds.
@@ -181,6 +233,9 @@ service cloud.firestore {
         'favoriteTitles',
         'watchlist',
         'recentTrailers',
+        'watchedHistory',
+        'releaseReminders',
+        'notificationsEnabled',
         'onboardingCompleted',
         'lang',
         'kidsMode',
@@ -203,6 +258,9 @@ service cloud.firestore {
         isValidOptionalList(data, 'favoriteTitles', 0, 10) &&
         isValidOptionalList(data, 'watchlist', 0, 100) &&
         isValidOptionalList(data, 'recentTrailers', 0, 20) &&
+        isValidOptionalList(data, 'watchedHistory', 0, 200) &&
+        isValidOptionalList(data, 'releaseReminders', 0, 50) &&
+        isValidOptionalBool(data, 'notificationsEnabled') &&
         isValidOptionalBool(data, 'onboardingCompleted') &&
         isValidOptionalEnum(data, 'lang', allowedLangs) &&
         isValidOptionalBool(data, 'kidsMode') &&
@@ -283,6 +341,139 @@ service cloud.firestore {
         isValidListRange(data.guestLikes, 0, 20) &&
         isValidListRange(data.guestPasses, 0, 20) &&
         data.status is string && data.status in allowedStatuses &&
+        isValidNonNegativeNumber(data.createdAt) &&
+        isValidNonNegativeNumber(data.updatedAt);
+    }
+
+    function isValidQuizOption(opt) {
+      return opt is map &&
+        opt.keys().hasOnly(['label', 'sublabel', 'posterUrl']) &&
+        ('label' in opt) && isValidString(opt.label, 1, 120) &&
+        isValidOptionalString(opt, 'sublabel', 0, 60) &&
+        isValidOptionalString(opt, 'posterUrl', 0, 500);
+    }
+
+    function isValidQuizQuestion(q) {
+      let allowedKinds = ['archetype', 'mood', 'favorite', 'trait', 'genre'];
+      return q is map &&
+        q.keys().hasOnly(['id', 'kind', 'prompt', 'options', 'correctIndex']) &&
+        q.keys().hasAll(['id', 'kind', 'prompt', 'options', 'correctIndex']) &&
+        isValidString(q.id, 1, 40) &&
+        q.kind is string && q.kind in allowedKinds &&
+        isValidString(q.prompt, 1, 200) &&
+        q.options is list && q.options.size() >= 2 && q.options.size() <= 4 &&
+        isValidQuizOption(q.options[0]) &&
+        isValidQuizOption(q.options[1]) &&
+        (q.options.size() < 3 || isValidQuizOption(q.options[2])) &&
+        (q.options.size() < 4 || isValidQuizOption(q.options[3])) &&
+        q.correctIndex is int && q.correctIndex >= 0 && q.correctIndex < q.options.size();
+    }
+
+    function isValidFriendQuiz(data) {
+      let allowedFields = [
+        'id',
+        'ownerId',
+        'ownerName',
+        'archetypeNameEs',
+        'archetypeNameEn',
+        'archetypeBadge',
+        'lang',
+        'questions',
+        'createdAt',
+        'updatedAt'
+      ];
+      let allowedLangs = ['es', 'en'];
+
+      return hasOnlyAllowedFields(data, allowedFields) &&
+        hasRequiredFields(data, allowedFields) &&
+        isValidString(data.id, 6, 32) &&
+        isValidString(data.ownerId, 1, 128) &&
+        isValidString(data.ownerName, 1, 100) &&
+        isValidString(data.archetypeNameEs, 1, 100) &&
+        isValidString(data.archetypeNameEn, 1, 100) &&
+        isValidString(data.archetypeBadge, 1, 40) &&
+        data.lang is string && data.lang in allowedLangs &&
+        data.questions is list && data.questions.size() >= 3 && data.questions.size() <= 5 &&
+        isValidQuizQuestion(data.questions[0]) &&
+        isValidQuizQuestion(data.questions[1]) &&
+        isValidQuizQuestion(data.questions[2]) &&
+        (data.questions.size() < 4 || isValidQuizQuestion(data.questions[3])) &&
+        (data.questions.size() < 5 || isValidQuizQuestion(data.questions[4])) &&
+        isValidNonNegativeNumber(data.createdAt) &&
+        isValidNonNegativeNumber(data.updatedAt);
+    }
+
+    function isValidFriendQuizAttempt(data) {
+      let allowedFields = [
+        'id',
+        'quizId',
+        'friendName',
+        'score',
+        'total',
+        'percentage',
+        'createdAt'
+      ];
+
+      return hasOnlyAllowedFields(data, allowedFields) &&
+        hasRequiredFields(data, allowedFields) &&
+        isValidString(data.id, 8, 64) &&
+        isValidString(data.quizId, 6, 32) &&
+        isValidString(data.friendName, 1, 50) &&
+        data.total is int && data.total >= 3 && data.total <= 5 &&
+        data.score is int && data.score >= 0 && data.score <= data.total &&
+        data.percentage is int && data.percentage >= 0 && data.percentage <= 100 &&
+        isValidNonNegativeNumber(data.createdAt);
+    }
+
+    function isValidPushSubscription(data) {
+      let allowedFields = [
+        'uid',
+        'endpoint',
+        'p256dh',
+        'auth',
+        'lang',
+        'updatedAt'
+      ];
+      let allowedLangs = ['es', 'en'];
+
+      return hasOnlyAllowedFields(data, allowedFields) &&
+        hasRequiredFields(data, allowedFields) &&
+        isValidString(data.uid, 1, 128) &&
+        isValidHttpsUrl(data.endpoint, 10, 2048) &&
+        isValidString(data.p256dh, 10, 512) &&
+        isValidString(data.auth, 10, 512) &&
+        data.lang is string && data.lang in allowedLangs &&
+        isValidNonNegativeNumber(data.updatedAt);
+    }
+
+    function isValidPushReminder(data) {
+      let allowedFields = [
+        'id',
+        'uid',
+        'mediaId',
+        'mediaType',
+        'title',
+        'posterUrl',
+        'releaseDate',
+        'notified',
+        'lang',
+        'createdAt',
+        'updatedAt'
+      ];
+      let allowedMediaTypes = ['movie', 'tv'];
+      let allowedLangs = ['es', 'en'];
+
+      return hasOnlyAllowedFields(data, allowedFields) &&
+        hasRequiredFields(data, allowedFields) &&
+        isValidString(data.id, 1, 160) &&
+        isValidString(data.uid, 1, 128) &&
+        data.mediaId is int && data.mediaId > 0 &&
+        data.mediaType is string && data.mediaType in allowedMediaTypes &&
+        isValidString(data.title, 1, 200) &&
+        isValidString(data.posterUrl, 0, 1000) &&
+        isValidCalendarDate(data.releaseDate) &&
+        data.notified is bool &&
+        data.lang is string && data.lang in allowedLangs &&
         isValidNonNegativeNumber(data.createdAt) &&
         isValidNonNegativeNumber(data.updatedAt);
     }
@@ -395,6 +586,102 @@ service cloud.firestore {
 
       // Only the host may delete the match room.
       allow delete: if isAuthenticated() && resource.data.hostUid == request.auth.uid;
+    }
+
+    match /friendQuizzes/{quizId} {
+      // Anyone with the quizId may fetch a quiz to play on /quiz/{quizId} (no PII stored).
+      allow get: if resource != null;
+
+      // Owners may list only their own quizzes (where('ownerId', '==', uid)).
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+
+      // Authenticated users may create quizzes owned by themselves with matching ID.
+      allow create: if isAuthenticated() &&
+        request.resource.data.ownerId == request.auth.uid &&
+        request.resource.data.id == quizId &&
+        isValidFriendQuiz(request.resource.data);
+
+      // Only the owner may update; id, ownerId, and createdAt remain immutable.
+      allow update: if isAuthenticated() &&
+        resource.data.ownerId == request.auth.uid &&
+        request.resource.data.ownerId == resource.data.ownerId &&
+        request.resource.data.id == quizId &&
+        areImmutableFieldsUnchanged(['id', 'ownerId', 'createdAt']) &&
+        isValidFriendQuiz(request.resource.data);
+
+      // Only the owner may delete their quiz.
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+
+      match /attempts/{attemptId} {
+        // Anyone playing or viewing the quiz may read the leaderboard if the parent quiz exists.
+        allow read: if exists(/databases/$(database)/documents/friendQuizzes/$(quizId));
+
+        // Friends may submit a single validated attempt without login when the parent quiz exists.
+        allow create: if exists(/databases/$(database)/documents/friendQuizzes/$(quizId)) &&
+          request.resource.data.id == attemptId &&
+          request.resource.data.quizId == quizId &&
+          isValidFriendQuizAttempt(request.resource.data);
+
+        // Submitted attempts are immutable to prevent score tampering.
+        allow update: if false;
+
+        // Only the parent quiz owner may remove leaderboard attempts.
+        allow delete: if isAuthenticated() &&
+          exists(/databases/$(database)/documents/friendQuizzes/$(quizId)) &&
+          get(/databases/$(database)/documents/friendQuizzes/$(quizId)).data.ownerId == request.auth.uid;
+      }
+    }
+
+    match /pushSubscriptions/{uid} {
+      // Owner or server Push Worker may read a user's Web Push subscription.
+      allow get: if isOwner(uid) || isPushWorker();
+
+      // Never allow listing/enumerating push subscriptions.
+      allow list: if false;
+
+      // Only the owner may register or update their push subscription.
+      allow create: if isOwner(uid) &&
+        request.resource.data.uid == uid &&
+        isValidPushSubscription(request.resource.data);
+
+      allow update: if isOwner(uid) &&
+        request.resource.data.uid == uid &&
+        areImmutableFieldsUnchanged(['uid']) &&
+        isValidPushSubscription(request.resource.data);
+
+      // Owner may unsubscribe, or server Push Worker may prune expired (404/410) subscriptions.
+      allow delete: if isOwner(uid) || isPushWorker();
+    }
+
+    match /pushReminders/{reminderId} {
+      // Owner or server Push Worker may read/query release reminders.
+      allow get: if isPushWorker() || (isAuthenticated() && resource.data.uid == request.auth.uid);
+      allow list: if isPushWorker() || (isAuthenticated() && resource.data.uid == request.auth.uid);
+
+      // Authenticated users may create release reminders scoped to themselves.
+      allow create: if isAuthenticated() &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.id == reminderId &&
+        isValidPushReminder(request.resource.data);
+
+      // Owner may update their own reminder (keeping immutable fields), OR
+      // server Push Worker may strictly mark notified = true + updatedAt.
+      allow update: if (
+          isAuthenticated() &&
+          resource.data.uid == request.auth.uid &&
+          request.resource.data.uid == resource.data.uid &&
+          request.resource.data.id == reminderId &&
+          areImmutableFieldsUnchanged(['id', 'uid', 'mediaId', 'mediaType', 'createdAt']) &&
+          isValidPushReminder(request.resource.data)
+        ) || (
+          isPushWorker() &&
+          onlyAffectedFields(['notified', 'updatedAt']) &&
+          request.resource.data.notified == true &&
+          isValidPushReminder(request.resource.data)
+        );
+
+      // Owner may remove their release reminder.
+      allow delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
     }
 
     // ===============================================================

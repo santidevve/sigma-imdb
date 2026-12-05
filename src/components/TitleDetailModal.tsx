@@ -3,9 +3,13 @@
 import { useEffect, useState } from "react";
 import {
   Award,
+  Bell,
+  BellRing,
   Check,
+  CheckCircle2,
   Clock,
   ExternalLink,
+  Eye,
   Film,
   FolderPlus,
   Play,
@@ -22,6 +26,7 @@ import type {
   MediaType,
   SharedList,
   TitleDetail,
+  WatchedEntry,
 } from "@/lib/types";
 import { MediaCard } from "./MediaCard";
 
@@ -31,6 +36,11 @@ interface TitleDetailModalProps {
   lang: LanguageCode;
   isInWatchlist: (item: CatalogItem) => boolean;
   onToggleWatchlist: (item: CatalogItem) => void;
+  watchedEntry?: WatchedEntry | null;
+  onSaveWatched?: (detail: TitleDetail, userRating?: number) => void;
+  onRemoveWatched?: (mediaType: MediaType, id: number) => void;
+  hasReleaseReminder?: boolean;
+  onToggleReleaseReminder?: (item: CatalogItem) => void;
   sharedLists?: SharedList[];
   onToggleInSharedList?: (listId: string, item: CatalogItem) => void;
   onOpenPlayer: (item: CatalogItem, detail?: TitleDetail) => void;
@@ -44,6 +54,11 @@ export function TitleDetailModal({
   lang,
   isInWatchlist,
   onToggleWatchlist,
+  watchedEntry,
+  onSaveWatched,
+  onRemoveWatched,
+  hasReleaseReminder,
+  onToggleReleaseReminder,
   sharedLists,
   onToggleInSharedList,
   onOpenPlayer,
@@ -215,6 +230,60 @@ export function TitleDetailModal({
                   <span>{saved ? t.modal.removeFromList : t.modal.addToList}</span>
                 </button>
 
+                {onSaveWatched && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (watchedEntry && onRemoveWatched) {
+                        onRemoveWatched(detail.mediaType, detail.id);
+                      } else {
+                        onSaveWatched(detail);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold transition ${
+                      watchedEntry
+                        ? "bg-[#f5c518]/20 text-[#f5c518] ring-1 ring-[#f5c518]/50"
+                        : "bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/18"
+                    }`}
+                  >
+                    {watchedEntry ? (
+                      <CheckCircle2 className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4 text-[#f5c518]" />
+                    )}
+                    <span>
+                      {watchedEntry
+                        ? watchedEntry.userRating
+                          ? `${t.watched.watchedDone} · ★ ${watchedEntry.userRating}`
+                          : t.watched.watchedDone
+                        : t.watched.markWatched}
+                    </span>
+                  </button>
+                )}
+
+                {onToggleReleaseReminder && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleReleaseReminder(detail)}
+                    className={`inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold transition ${
+                      hasReleaseReminder
+                        ? "bg-amber-400/20 text-amber-200 ring-1 ring-amber-400/50"
+                        : "bg-white/10 text-white ring-1 ring-white/15 hover:bg-white/18"
+                    }`}
+                  >
+                    {hasReleaseReminder ? (
+                      <BellRing className="h-4 w-4 text-[#f5c518]" />
+                    ) : (
+                      <Bell className="h-4 w-4 text-[#f5c518]" />
+                    )}
+                    <span>
+                      {hasReleaseReminder
+                        ? t.watched.reminderActive
+                        : t.watched.remindRelease}
+                    </span>
+                  </button>
+                )}
+
                 {onToggleInSharedList && (
                   <div className="relative">
                     <button
@@ -265,6 +334,46 @@ export function TitleDetailModal({
                   </div>
                 )}
               </div>
+
+              {/* Personal Star Rating Strip (1-10) when marked as Watched */}
+              {watchedEntry && onSaveWatched && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#f5c518]/10 px-4 py-3 ring-1 ring-[#f5c518]/30">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-[#f5c518]">
+                      {t.watched.yourScore}:
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((score) => {
+                        const active = watchedEntry.userRating === score;
+                        return (
+                          <button
+                            key={score}
+                            type="button"
+                            onClick={() => onSaveWatched(detail, score)}
+                            className={`flex h-7 w-7 items-center justify-center rounded-lg text-xs font-extrabold transition ${
+                              active
+                                ? "bg-[#f5c518] text-[#09090d] shadow-sm shadow-[#f5c518]/40"
+                                : "bg-black/40 text-white/75 hover:bg-white/15 hover:text-white"
+                            }`}
+                          >
+                            {score}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {onRemoveWatched && (
+                    <button
+                      type="button"
+                      onClick={() => onRemoveWatched(detail.mediaType, detail.id)}
+                      className="text-xs font-bold text-white/55 hover:text-red-300"
+                    >
+                      {t.watched.removeWatched}
+                    </button>
+                  )}
+                </div>
+              )}
 
               {/* Ratings & Metadata Chips */}
               <div className="flex flex-wrap items-center gap-2.5 text-xs font-semibold">

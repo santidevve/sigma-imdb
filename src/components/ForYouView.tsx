@@ -10,6 +10,7 @@ import {
   Pencil,
   Share2,
   Sparkles,
+  Trophy,
   UserCheck,
   Users,
 } from "lucide-react";
@@ -28,6 +29,7 @@ import type {
   UserProfile,
 } from "@/lib/types";
 import { CatalogRow } from "./CatalogRow";
+import { YearInCinemaCard } from "./YearInCinemaCard";
 
 interface ForYouViewProps {
   user: AuthUserInfo | null;
@@ -39,6 +41,7 @@ interface ForYouViewProps {
   onChangeMood: (mood: MoodId) => void;
   onEditStep: (step: "overview" | 1 | 2 | 3 | 4) => void;
   onOpenShareCard: () => void;
+  onOpenFriendQuiz: () => void;
   onOpenDecider: () => void;
   onOpenMatch: () => void;
   onSelect: (item: CatalogItem) => void;
@@ -57,6 +60,7 @@ export function ForYouView({
   onChangeMood,
   onEditStep,
   onOpenShareCard,
+  onOpenFriendQuiz,
   onOpenDecider,
   onOpenMatch,
   onSelect,
@@ -172,6 +176,15 @@ export function ForYouView({
             >
               <Share2 className="h-3.5 w-3.5" />
               <span>{t.forYou.shareDna}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenFriendQuiz}
+              className="inline-flex items-center gap-2 rounded-full bg-[#f5c518]/18 px-4 py-2 text-xs font-extrabold text-[#f5c518] ring-1 ring-[#f5c518]/45 transition hover:bg-[#f5c518] hover:text-[#09090d]"
+            >
+              <Trophy className="h-3.5 w-3.5" />
+              <span>{t.friendQuiz.ctaButton}</span>
             </button>
 
             <button
@@ -347,6 +360,13 @@ export function ForYouView({
           </div>
         </div>
       </div>
+
+      {/* Year in Cinema Stats Dashboard */}
+      <YearInCinemaCard
+        profile={profile}
+        lang={lang}
+        onOpenFriendQuiz={onOpenFriendQuiz}
+      />
 
       {/* Personalized Recommendation Rows */}
       {loading && rows.length === 0 ? (

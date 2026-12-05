@@ -17,13 +17,16 @@ import {
 } from "lucide-react";
 import { UI_TEXT } from "@/lib/i18n";
 import type {
+  AppNotification,
   AuthUserInfo,
   CatalogItem,
   LanguageCode,
   MediaType,
   NavTab,
+  ReleaseReminder,
   SearchResponse,
 } from "@/lib/types";
+import { NotificationsPopover } from "./NotificationsPopover";
 
 interface NavbarProps {
   activeTab: NavTab;
@@ -35,6 +38,15 @@ interface NavbarProps {
   watchlistCount: number;
   user?: AuthUserInfo | null;
   onSelectTitle: (item: CatalogItem) => void;
+  notificationsEnabled: boolean;
+  serverPushActive: boolean;
+  alerts: AppNotification[];
+  reminders: ReleaseReminder[];
+  onToggleNotifications: (nextEnabled: boolean) => Promise<void>;
+  onSendTestNotification: () => Promise<"server" | "local" | "failed">;
+  onMarkAllRead: () => void;
+  onRemoveReminder: (mediaType: "movie" | "tv", id: number) => void;
+  onNavigateUrl: (url: string) => void;
 }
 
 export function Navbar({
@@ -47,6 +59,15 @@ export function Navbar({
   watchlistCount,
   user,
   onSelectTitle,
+  notificationsEnabled,
+  serverPushActive,
+  alerts,
+  reminders,
+  onToggleNotifications,
+  onSendTestNotification,
+  onMarkAllRead,
+  onRemoveReminder,
+  onNavigateUrl,
 }: NavbarProps) {
   const t = UI_TEXT[lang];
   const [query, setQuery] = useState("");
@@ -308,6 +329,20 @@ export function Navbar({
                 </div>
               )}
             </div>
+            {/* Notifications & Release Reminders Bell */}
+            <NotificationsPopover
+              lang={lang}
+              notificationsEnabled={notificationsEnabled}
+              serverPushActive={serverPushActive}
+              alerts={alerts}
+              reminders={reminders}
+              onToggleNotifications={onToggleNotifications}
+              onSendTestNotification={onSendTestNotification}
+              onMarkAllRead={onMarkAllRead}
+              onRemoveReminder={onRemoveReminder}
+              onNavigateUrl={onNavigateUrl}
+            />
+
             {/* User Profile Avatar Button */}
             {user && (
               <button

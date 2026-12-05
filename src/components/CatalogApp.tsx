@@ -4,17 +4,32 @@ import { useCallback, useEffect, useState } from "react";
 import { Clapperboard, Dices, Pencil, Sparkles, Users, X } from "lucide-react";
 import {
   createSharedList,
+  deletePushReminder,
+  deletePushSubscription,
   deleteSharedList,
+  getCurrentUserIdToken,
   getUserSharedLists,
   loadUserProfile,
+  savePushSubscription,
   saveUserProfile,
   signOutUser,
   subscribeToAuth,
   updateSharedList,
+  upsertPushReminder,
 } from "@/lib/firebase";
 import { UI_TEXT } from "@/lib/i18n";
+import {
+  checkDueReleaseReminders,
+  dispatchPwaNotification,
+  getActiveBrowserPushSubscription,
+  normalizeReleaseDate,
+  requestNotificationPermission,
+  subscribeBrowserToWebPush,
+  unsubscribeBrowserFromWebPush,
+} from "@/lib/notifications";
 import { MOODS, computeArchetype } from "@/lib/personalization";
 import type {
+  AppNotification,
   AuthUserInfo,
   CatalogItem,
   HomeCatalogResponse,
@@ -24,16 +39,19 @@ import type {
   NavTab,
   PersonalizedCatalogResponse,
   PersonalizedRow,
+  ReleaseReminder,
   SharedList,
   StreamingProvider,
   TitleDetail,
   UserProfile,
+  WatchedEntry,
 } from "@/lib/types";
 import { ArchetypeShareModal } from "./ArchetypeShareModal";
 import { AuthScreen } from "./AuthScreen";
 import { CatalogRow } from "./CatalogRow";
 import { ExploreView } from "./ExploreView";
 import { ForYouView } from "./ForYouView";
+import { FriendQuizCreatorModal } from "./FriendQuizCreatorModal";
 import { HeroCarousel } from "./HeroCarousel";
 import { MatchRoomView } from "./MatchRoomView";
 import { MiniTrailerPlayer } from "./MiniTrailerPlayer";
@@ -51,6 +69,7 @@ const WATCHLIST_KEY = "sigmaimdb_watchlist_v1";
 const RECENT_TRAILERS_KEY = "sigmaimdb_recent_trailers_v1";
 const LANG_KEY = "sigmaimdb_lang_v1";
 const KIDS_KEY = "sigmaimdb_kids_v1";
+const ALERTS_KEY = "sigmaimdb_alerts_v1";
 
 interface SelectedModalState {
   mediaType: MediaType;
@@ -102,11 +121,14 @@ export function CatalogApp() {
   const [playerSession, setPlayerSession] = useState<PlayerSession | null>(null);
   const [demoDismissed, setDemoDismissed] = useState(false);
 
-  // New features state: Shareable Lists, Tonight Decider, Archetype Share Card, Match Invite
+  // New features state: Shareable Lists, Tonight Decider, Archetype Share Card, Match Invite, Friend Quiz & Notifications
   const [sharedLists, setSharedLists] = useState<SharedList[]>([]);
   const [showDecider, setShowDecider] = useState(false);
   const [showShareCard, setShowShareCard] = useState(false);
+  const [showFriendQuiz, setShowFriendQuiz] = useState(false);
   const [matchInviteCode, setMatchInviteCode] = useState<string | null>(null);
+  const [appNotifications, setAppNotifications] = useState<AppNotification[]>([]);
+  const [serverPushActive, setServerPushActive] = useState(false);
 
   const t = UI_TEXT[lang];
 
@@ -133,6 +155,11 @@ export function CatalogApp() {
         const savedKids = localStorage.getItem(KIDS_KEY);
         if (savedKids === "true") {
           setKidsMode(true);
+        }
+        const savedAlerts = localStorage.getItem(ALERTS_KEY);
+        if (savedAlerts) {
+          const parsedAlerts = JSON.parse(savedAlerts) as AppNotification[];
+          if (Array.isArray(parsedAlerts)) setAppNotifications(parsedAlerts.slice(0, 30));
         }
         const params = new URLSearchParams(window.location.search);
         const urlMatch = params.get("match");
@@ -262,6 +289,13 @@ export function CatalogApp() {
       localStorage.setItem(KIDS_KEY, String(kidsMode));
     } catch {}
   }, [kidsMode, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      localStorage.setItem(ALERTS_KEY, JSON.stringify(appNotifications.slice(0, 30)));
+    } catch {}
+  }, [appNotifications, hydrated]);
 
   // 5. Fetch Home catalog
   useEffect(() => {
@@ -534,6 +568,394 @@ export function CatalogApp() {
     [authUser]
   );
 
+  // Sync active browser PushSubscription to Firestore when authenticated & enabled
+  const notificationsEnabled = Boolean(userProfile?.notificationsEnabled);
+  useEffect(() => {
+    if (!authUid) {
+      Promise.resolve().then(() => setServerPushActive(false));
+      return;
+    }
+    let active = true;
+    Promise.resolve().then(async () => {
+      const existingSub = await getActiveBrowserPushSubscription();
+      if (!active) return;
+      setServerPushActive(Boolean(existingSub));
+      if (existingSub && notificationsEnabled) {
+        await savePushSubscription(authUid, existingSub, lang).catch(() => {});
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [authUid, notificationsEnabled, lang]);
+
+  // Check due release reminders whenever profile reminders load
+  const releaseRemindersKey = (userProfile?.releaseReminders ?? [])
+    .map((r) => `${r.mediaType}-${r.id}-${r.releaseDate}-${r.notified ? 1 : 0}`)
+    .join("|");
+
+  useEffect(() => {
+    if (!userProfile || !authUser) return;
+    const reminders = userProfile.releaseReminders ?? [];
+    const due = checkDueReleaseReminders(reminders);
+    if (due.length === 0) return;
+
+    const dueKeySet = new Set(due.map((r) => `${r.mediaType}-${r.id}`));
+    const now = Date.now();
+
+    const newAlerts: AppNotification[] = due.map((r) => ({
+      id: `release-${r.mediaType}-${r.id}`,
+      type: "release",
+      title:
+        lang === "es"
+          ? `🎬 ¡Ya se estrena ${r.title}!`
+          : `🎬 ${r.title} is releasing now!`,
+      body:
+        lang === "es"
+          ? `Tu recordatorio de estreno (${r.releaseDate}) ya llegó.`
+          : `Your release reminder (${r.releaseDate}) has arrived.`,
+      url: "/?tab=watchlist",
+      createdAt: now,
+      read: false,
+    }));
+
+    Promise.resolve().then(() => {
+      setAppNotifications((prev) => {
+        const existingIds = new Set(prev.map((a) => a.id));
+        const fresh = newAlerts.filter((a) => !existingIds.has(a.id));
+        return [...fresh, ...prev].slice(0, 30);
+      });
+    });
+
+    if (userProfile.notificationsEnabled) {
+      for (const alert of newAlerts) {
+        void dispatchPwaNotification({
+          title: alert.title,
+          body: alert.body,
+          tag: alert.id,
+          url: alert.url,
+        });
+      }
+    }
+
+    const updatedReminders: ReleaseReminder[] = reminders.map((r) =>
+      dueKeySet.has(`${r.mediaType}-${r.id}`) ? { ...r, notified: true } : r
+    );
+    Promise.resolve().then(() => {
+      persistProfileUpdate({
+        ...userProfile,
+        releaseReminders: updatedReminders,
+        updatedAt: now,
+      });
+    });
+
+    for (const r of due) {
+      void upsertPushReminder(authUser.uid, { ...r, notified: true }, lang);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [releaseRemindersKey, authUid]);
+
+  const findWatchedEntry = useCallback(
+    (mediaType: MediaType, id: number): WatchedEntry | null =>
+      (userProfile?.watchedHistory ?? []).find(
+        (w) => w.mediaType === mediaType && w.id === id
+      ) ?? null,
+    [userProfile]
+  );
+
+  const handleSaveWatched = useCallback(
+    (item: CatalogItem, detail: TitleDetail | null, userRating?: number) => {
+      if (!userProfile) return;
+      const existingList = userProfile.watchedHistory ?? [];
+      const existing = existingList.find(
+        (w) => w.mediaType === item.mediaType && w.id === item.id
+      );
+
+      const resolvedRuntime =
+        detail?.runtime && detail.runtime > 0
+          ? detail.runtime
+          : item.runtime && item.runtime > 0
+            ? item.runtime
+            : item.mediaType === "tv"
+              ? 48
+              : 112;
+
+      const resolvedGenreIds =
+        detail && detail.genres.length > 0
+          ? detail.genres.map((g) => g.id)
+          : item.genreIds ?? [];
+
+      const entry: WatchedEntry = {
+        id: item.id,
+        mediaType: item.mediaType,
+        title: detail?.title ?? item.title,
+        posterUrl: detail?.posterUrl ?? item.posterUrl,
+        releaseYear: detail?.releaseYear ?? item.releaseYear,
+        rating: detail?.rating ?? item.rating,
+        userRating: userRating ?? existing?.userRating,
+        runtime: resolvedRuntime,
+        director: detail?.director ?? existing?.director,
+        genreIds: resolvedGenreIds,
+        watchedAt: existing?.watchedAt ?? Date.now(),
+      };
+
+      const nextHistory = [
+        entry,
+        ...existingList.filter(
+          (w) => !(w.mediaType === item.mediaType && w.id === item.id)
+        ),
+      ].slice(0, 200);
+
+      persistProfileUpdate({
+        ...userProfile,
+        watchedHistory: nextHistory,
+        updatedAt: Date.now(),
+      });
+    },
+    [userProfile, persistProfileUpdate]
+  );
+
+  const handleRemoveWatched = useCallback(
+    (mediaType: MediaType, id: number) => {
+      if (!userProfile) return;
+      const nextHistory = (userProfile.watchedHistory ?? []).filter(
+        (w) => !(w.mediaType === mediaType && w.id === id)
+      );
+      persistProfileUpdate({
+        ...userProfile,
+        watchedHistory: nextHistory,
+        updatedAt: Date.now(),
+      });
+    },
+    [userProfile, persistProfileUpdate]
+  );
+
+  const hasReleaseReminder = useCallback(
+    (mediaType: MediaType, id: number) =>
+      (userProfile?.releaseReminders ?? []).some(
+        (r) => r.mediaType === mediaType && r.id === id
+      ),
+    [userProfile]
+  );
+
+  const handleToggleReleaseReminder = useCallback(
+    (item: CatalogItem) => {
+      if (!userProfile || !authUser) return;
+      const existing = userProfile.releaseReminders ?? [];
+      const exists = existing.some(
+        (r) => r.mediaType === item.mediaType && r.id === item.id
+      );
+
+      if (exists) {
+        const next = existing.filter(
+          (r) => !(r.mediaType === item.mediaType && r.id === item.id)
+        );
+        persistProfileUpdate({
+          ...userProfile,
+          releaseReminders: next,
+          updatedAt: Date.now(),
+        });
+        void deletePushReminder(authUser.uid, item.mediaType, item.id);
+        return;
+      }
+
+      const reminder: ReleaseReminder = {
+        id: item.id,
+        mediaType: item.mediaType,
+        title: item.title,
+        posterUrl: item.posterUrl,
+        releaseDate: normalizeReleaseDate(item.releaseDate),
+        notified: false,
+        createdAt: Date.now(),
+      };
+
+      const next = [reminder, ...existing].slice(0, 50);
+      persistProfileUpdate({
+        ...userProfile,
+        releaseReminders: next,
+        updatedAt: Date.now(),
+      });
+      void upsertPushReminder(authUser.uid, reminder, lang);
+    },
+    [userProfile, authUser, lang, persistProfileUpdate]
+  );
+
+  const handleRemoveReminder = useCallback(
+    (mediaType: MediaType, id: number) => {
+      if (!userProfile || !authUser) return;
+      const next = (userProfile.releaseReminders ?? []).filter(
+        (r) => !(r.mediaType === mediaType && r.id === id)
+      );
+      persistProfileUpdate({
+        ...userProfile,
+        releaseReminders: next,
+        updatedAt: Date.now(),
+      });
+      void deletePushReminder(authUser.uid, mediaType, id);
+    },
+    [userProfile, authUser, persistProfileUpdate]
+  );
+
+  const handleToggleNotifications = useCallback(
+    async (nextEnabled: boolean) => {
+      if (!userProfile || !authUser) return;
+      if (nextEnabled) {
+        const perm = await requestNotificationPermission();
+        if (perm !== "granted") {
+          persistProfileUpdate({
+            ...userProfile,
+            notificationsEnabled: false,
+            updatedAt: Date.now(),
+          });
+          return;
+        }
+        const sub = await subscribeBrowserToWebPush();
+        if (sub) {
+          await savePushSubscription(authUser.uid, sub, lang).catch(() => {});
+          setServerPushActive(true);
+        }
+        persistProfileUpdate({
+          ...userProfile,
+          notificationsEnabled: true,
+          updatedAt: Date.now(),
+        });
+      } else {
+        await unsubscribeBrowserFromWebPush();
+        await deletePushSubscription(authUser.uid);
+        setServerPushActive(false);
+        persistProfileUpdate({
+          ...userProfile,
+          notificationsEnabled: false,
+          updatedAt: Date.now(),
+        });
+      }
+    },
+    [userProfile, authUser, lang, persistProfileUpdate]
+  );
+
+  const handleSendTestNotification = useCallback(async (): Promise<
+    "server" | "local" | "failed"
+  > => {
+    const perm = await requestNotificationPermission();
+    const alertItem: AppNotification = {
+      id: `test-${Date.now()}`,
+      type: "system",
+      title: lang === "es" ? "🔔 Prueba de SigmaIMDb" : "🔔 SigmaIMDb Test Alert",
+      body:
+        lang === "es"
+          ? "¡Las alertas de estrenos y Match funcionan correctamente!"
+          : "Release reminders & Match room alerts are working!",
+      url: "/?tab=foryou",
+      createdAt: Date.now(),
+      read: false,
+    };
+    setAppNotifications((prev) => [alertItem, ...prev].slice(0, 30));
+
+    if (perm !== "granted") {
+      return "failed";
+    }
+
+    // Attempt real server-originated VAPID Web Push first
+    if (authUser) {
+      let sub = await getActiveBrowserPushSubscription();
+      if (!sub) {
+        sub = await subscribeBrowserToWebPush();
+        if (sub) {
+          await savePushSubscription(authUser.uid, sub, lang).catch(() => {});
+          setServerPushActive(true);
+        }
+      }
+      const idToken = await getCurrentUserIdToken();
+      if (idToken && sub) {
+        try {
+          const res = await fetch("/api/push/test", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({ lang, subscription: sub }),
+          });
+          if (res.ok) {
+            return "server";
+          }
+        } catch {
+          // Fall back to local SW notification
+        }
+      }
+    }
+
+    const ok = await dispatchPwaNotification({
+      title: alertItem.title,
+      body: alertItem.body,
+      tag: "sigmaimdb-test-local",
+      url: alertItem.url,
+    });
+    return ok ? "local" : "failed";
+  }, [authUser, lang]);
+
+  const handleMatchNotification = useCallback(
+    (payload: {
+      type: "match_join" | "match_mutual";
+      title: string;
+      body: string;
+      url: string;
+      tag: string;
+    }) => {
+      const alert: AppNotification = {
+        id: payload.tag,
+        type: payload.type,
+        title: payload.title,
+        body: payload.body,
+        url: payload.url,
+        createdAt: Date.now(),
+        read: false,
+      };
+      setAppNotifications((prev) => {
+        const filtered = prev.filter((a) => a.id !== alert.id);
+        return [alert, ...filtered].slice(0, 30);
+      });
+
+      if (userProfile?.notificationsEnabled) {
+        void dispatchPwaNotification({
+          title: payload.title,
+          body: payload.body,
+          tag: payload.tag,
+          url: payload.url,
+        });
+      }
+    },
+    [userProfile?.notificationsEnabled]
+  );
+
+  const handleMarkAllAlertsRead = useCallback(() => {
+    setAppNotifications((prev) => prev.map((a) => ({ ...a, read: true })));
+  }, []);
+
+  const handleNavigateNotificationUrl = useCallback((url: string) => {
+    try {
+      const parsed = new URL(url, window.location.origin);
+      const matchParam = parsed.searchParams.get("match");
+      const tabParam = parsed.searchParams.get("tab");
+      if (matchParam && matchParam.trim().length >= 4) {
+        setMatchInviteCode(matchParam.trim().toUpperCase());
+        setActiveTab("match");
+      } else if (
+        tabParam === "home" ||
+        tabParam === "foryou" ||
+        tabParam === "match" ||
+        tabParam === "movie" ||
+        tabParam === "tv" ||
+        tabParam === "watchlist"
+      ) {
+        setActiveTab(tabParam);
+      }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch {
+      // Ignore invalid URL
+    }
+  }, []);
+
   const handleSignOut = useCallback(async () => {
     await signOutUser();
     setPlayerSession(null);
@@ -700,6 +1122,15 @@ export function CatalogApp() {
         watchlistCount={watchlist.length}
         user={authUser}
         onSelectTitle={openModal}
+        notificationsEnabled={Boolean(userProfile.notificationsEnabled)}
+        serverPushActive={serverPushActive}
+        alerts={appNotifications}
+        reminders={userProfile.releaseReminders ?? []}
+        onToggleNotifications={handleToggleNotifications}
+        onSendTestNotification={handleSendTestNotification}
+        onMarkAllRead={handleMarkAllAlertsRead}
+        onRemoveReminder={handleRemoveReminder}
+        onNavigateUrl={handleNavigateNotificationUrl}
       />
 
       {/* Demo Mode Notice Banner */}
@@ -745,6 +1176,17 @@ export function CatalogApp() {
             lang={lang}
             isInWatchlist={isInWatchlist}
             onToggleWatchlist={toggleWatchlist}
+            watchedEntry={findWatchedEntry(
+              playerSession.item.mediaType,
+              playerSession.item.id
+            )}
+            onSaveWatched={handleSaveWatched}
+            onRemoveWatched={handleRemoveWatched}
+            hasReleaseReminder={hasReleaseReminder(
+              playerSession.item.mediaType,
+              playerSession.item.id
+            )}
+            onToggleReleaseReminder={handleToggleReleaseReminder}
             onPlayRelated={(rel) => openTrailerPlayer(rel)}
             onSelectRelatedInfo={(rel) => openTrailerPlayer(rel)}
             onBack={minimizePlayer}
@@ -927,6 +1369,7 @@ export function CatalogApp() {
                 onChangeMood={handleChangeMood}
                 onEditStep={(step) => setEditingQuizStep(step)}
                 onOpenShareCard={() => setShowShareCard(true)}
+                onOpenFriendQuiz={() => setShowFriendQuiz(true)}
                 onOpenDecider={() => setShowDecider(true)}
                 onOpenMatch={() => handleTabChange("match")}
                 onSelect={openModal}
@@ -946,6 +1389,7 @@ export function CatalogApp() {
                 kidsMode={kidsMode}
                 onWatchTrailer={(item) => openTrailerPlayer(item)}
                 onOpenDetail={openModal}
+                onMatchNotification={handleMatchNotification}
               />
             )}
 
@@ -1035,6 +1479,11 @@ export function CatalogApp() {
           lang={lang}
           isInWatchlist={isInWatchlist}
           onToggleWatchlist={toggleWatchlist}
+          watchedEntry={findWatchedEntry(modalTitle.mediaType, modalTitle.id)}
+          onSaveWatched={(detail, rating) => handleSaveWatched(detail, detail, rating)}
+          onRemoveWatched={handleRemoveWatched}
+          hasReleaseReminder={hasReleaseReminder(modalTitle.mediaType, modalTitle.id)}
+          onToggleReleaseReminder={handleToggleReleaseReminder}
           sharedLists={sharedLists}
           onToggleInSharedList={(listId, item) => void handleToggleItemInSharedList(listId, item)}
           onOpenPlayer={openTrailerPlayer}
@@ -1064,6 +1513,17 @@ export function CatalogApp() {
           profile={userProfile}
           lang={lang}
           onClose={() => setShowShareCard(false)}
+        />
+      )}
+
+      {/* Shareable Friend Quiz ("¿Qué tan bien me conoces?") Modal */}
+      {showFriendQuiz && (
+        <FriendQuizCreatorModal
+          user={authUser}
+          displayName={displayName}
+          profile={userProfile}
+          lang={lang}
+          onClose={() => setShowFriendQuiz(false)}
         />
       )}
     </div>
