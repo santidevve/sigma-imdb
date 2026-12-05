@@ -1,6 +1,24 @@
 export type MediaType = "movie" | "tv";
 export type LanguageCode = "es" | "en";
-export type NavTab = "home" | "movie" | "tv" | "watchlist";
+export type NavTab = "home" | "foryou" | "movie" | "tv" | "watchlist";
+
+export type MoodId =
+  | "adrenaline"
+  | "mindbender"
+  | "comfort"
+  | "emotional"
+  | "dark"
+  | "fantasy";
+
+export type PersonalityTraitId =
+  | "fast_paced"
+  | "slow_burn"
+  | "classics"
+  | "new_releases"
+  | "international"
+  | "blockbusters"
+  | "binge_series"
+  | "masterpieces";
 
 export type SortOption =
   | "popularity.desc"
@@ -43,6 +61,7 @@ export interface CatalogItem {
   imdbId?: string | null;
   providerIds?: number[];
   popularity?: number;
+  matchScore?: number;
 }
 
 export interface CastMember {
@@ -130,4 +149,48 @@ export interface SearchResponse {
   isDemo: boolean;
   query: string;
   results: CatalogItem[];
+}
+
+export interface FavoriteTitleSeed {
+  id: number;
+  mediaType: MediaType;
+  title: string;
+  posterUrl: string;
+  releaseYear: string;
+  rating: number;
+  genreIds: number[];
+}
+
+export interface AuthUserInfo {
+  uid: string;
+  email: string | null;
+  displayName: string | null;
+  photoURL: string | null;
+  isAnonymous: boolean;
+}
+
+export interface UserProfile {
+  displayName: string;
+  mood: MoodId;
+  traits: PersonalityTraitId[];
+  favoriteTitles: FavoriteTitleSeed[];
+  watchlist?: CatalogItem[];
+  recentTrailers?: CatalogItem[];
+  onboardingCompleted: boolean;
+  lang?: LanguageCode;
+  kidsMode?: boolean;
+  updatedAt: number;
+}
+
+export interface PersonalizedRow {
+  id: string;
+  title: string;
+  subtitle?: string;
+  items: CatalogItem[];
+}
+
+export interface PersonalizedCatalogResponse {
+  isDemo: boolean;
+  mood: MoodId;
+  rows: PersonalizedRow[];
 }

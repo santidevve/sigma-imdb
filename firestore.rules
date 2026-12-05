@@ -1,0 +1,155 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structure
+// for the SigmaIMDb web application:
+//
+// Collection: users
+// Document ID: {userId} (matches Firebase Auth request.auth.uid)
+// Auth Providers: Google, Email/Password, and Anonymous Firebase Auth
+// Access Pattern: Single-document owner-only get/create/update/delete
+//                 via setDoc(..., { merge: true }). Collection listing
+//                 is strictly forbidden.
+// Fields (all optional on partial create/update merge; unknown fields denied):
+//   - displayName: string (optional, 0..100 chars) - user display name
+//   - mood: string (optional, enum: 'adrenaline' | 'mindbender' | 'comfort' |
+//                   'emotional' | 'dark' | 'fantasy') - taste mood preference
+//   - traits: list (optional, 0..5 items) - onboarding preference traits
+//   - favoriteTitles: list (optional, 0..10 items) - onboarding favorite titles
+//   - watchlist: list (optional, 0..100 items) - saved CatalogItem entries
+//   - recentTrailers: list (optional, 0..20 items) - recently watched trailers
+//   - onboardingCompleted: bool (optional) - onboarding completion flag
+//   - lang: string (optional, enum: 'es' | 'en') - UI language preference
+//   - kidsMode: bool (optional) - kids-safe catalog filter preference
+//   - updatedAt: number (>= 0) or timestamp (optional) - last sync timestamp
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is from an authenticated Firebase Auth user
+    // (Google, Email/Password, or Anonymous).
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the document at {userId}.
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Ensure the document contains only explicitly permitted fields.
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Validate an optional string field with strict min/max length bounds.
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        (data[field] is string &&
+          data[field].size() >= minLen &&
+          data[field].size() <= maxLen);
+    }
+
+    // Validate an optional string field constrained to an allowed enum list.
+    function isValidOptionalEnum(data, field, allowedValues) {
+      return !(field in data) ||
+        (data[field] is string && data[field] in allowedValues);
+    }
+
+    // Validate an optional list field with strict min/max item count bounds.
+    function isValidOptionalList(data, field, minSize, maxSize) {
+      return !(field in data) ||
+        (data[field] is list &&
+          data[field].size() >= minSize &&
+          data[field].size() <= maxSize);
+    }
+
+    // Validate an optional boolean field.
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || (data[field] is bool);
+    }
+
+    // Validate an optional updatedAt field (non-negative number or Firestore timestamp).
+    function isValidOptionalUpdatedAt(data, field) {
+      return !(field in data) ||
+        ((data[field] is int || data[field] is float) && data[field] >= 0) ||
+        (data[field] is timestamp);
+    }
+
+    // ===============================================================
+    // Domain Validators (Invoked on BOTH create and update)
+    // ===============================================================
+
+    function isValidUserProfile(data) {
+      let allowedFields = [
+        'displayName',
+        'mood',
+        'traits',
+        'favoriteTitles',
+        'watchlist',
+        'recentTrailers',
+        'onboardingCompleted',
+        'lang',
+        'kidsMode',
+        'updatedAt'
+      ];
+      let allowedMoods = [
+        'adrenaline',
+        'mindbender',
+        'comfort',
+        'emotional',
+        'dark',
+        'fantasy'
+      ];
+      let allowedLangs = ['es', 'en'];
+
+      return hasOnlyAllowedFields(data, allowedFields) &&
+        isValidOptionalString(data, 'displayName', 0, 100) &&
+        isValidOptionalEnum(data, 'mood', allowedMoods) &&
+        isValidOptionalList(data, 'traits', 0, 5) &&
+        isValidOptionalList(data, 'favoriteTitles', 0, 10) &&
+        isValidOptionalList(data, 'watchlist', 0, 100) &&
+        isValidOptionalList(data, 'recentTrailers', 0, 20) &&
+        isValidOptionalBool(data, 'onboardingCompleted') &&
+        isValidOptionalEnum(data, 'lang', allowedLangs) &&
+        isValidOptionalBool(data, 'kidsMode') &&
+        isValidOptionalUpdatedAt(data, 'updatedAt');
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      // Only the authenticated owner may fetch their own profile document.
+      allow get: if isOwner(userId);
+
+      // Never allow listing/querying the users collection.
+      allow list: if false;
+
+      // Owner may create or update (including setDoc merge) only valid profile data.
+      allow create: if isOwner(userId) && isValidUserProfile(request.resource.data);
+      allow update: if isOwner(userId) && isValidUserProfile(request.resource.data);
+
+      // Owner may delete their own profile document.
+      allow delete: if isOwner(userId);
+    }
+
+    // ===============================================================
+    // Default Deny
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "auth": {
+    "providers": {
+      "anonymous": true,
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "SigmaIMDb",
+        "supportEmail": "santiagojosehernandez@gmail.com",
+        "authorizedRedirectUris": [
+          "https://sigma-imdb-santidev.firebaseapp.com/__/auth/handler",
+          "https://sigma-imdb.vercel.app/__/auth/handler",
+          "http://localhost:3005/__/auth/handler",
+          "http://localhost:3000/__/auth/handler"
+        ]
+      }
+    }
+  },
+  "firestore": {
+    "rules": "firestore.rules"
+  }
+}

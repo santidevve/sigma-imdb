@@ -6,6 +6,7 @@ import {
   Clapperboard,
   Film,
   Globe,
+  Heart,
   Home,
   Search,
   Sparkles,
@@ -14,7 +15,14 @@ import {
   X,
 } from "lucide-react";
 import { UI_TEXT } from "@/lib/i18n";
-import type { CatalogItem, LanguageCode, MediaType, NavTab, SearchResponse } from "@/lib/types";
+import type {
+  AuthUserInfo,
+  CatalogItem,
+  LanguageCode,
+  MediaType,
+  NavTab,
+  SearchResponse,
+} from "@/lib/types";
 
 interface NavbarProps {
   activeTab: NavTab;
@@ -24,6 +32,7 @@ interface NavbarProps {
   kidsMode: boolean;
   onToggleKidsMode: () => void;
   watchlistCount: number;
+  user?: AuthUserInfo | null;
   onSelectTitle: (item: CatalogItem) => void;
 }
 
@@ -35,6 +44,7 @@ export function Navbar({
   kidsMode,
   onToggleKidsMode,
   watchlistCount,
+  user,
   onSelectTitle,
 }: NavbarProps) {
   const t = UI_TEXT[lang];
@@ -94,6 +104,7 @@ export function Navbar({
 
   const navItems: { id: NavTab; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: "home", label: t.nav.home, icon: <Home className="h-4 w-4" /> },
+    { id: "foryou", label: t.nav.foryou, icon: <Heart className="h-4 w-4" /> },
     { id: "movie", label: t.nav.movie, icon: <Film className="h-4 w-4" /> },
     { id: "tv", label: t.nav.tv, icon: <Tv className="h-4 w-4" /> },
     {
@@ -295,6 +306,25 @@ export function Navbar({
                 </div>
               )}
             </div>
+            {/* User Profile Avatar Button */}
+            {user && (
+              <button
+                type="button"
+                onClick={() => onChangeTab("foryou")}
+                title={user.displayName || user.email || t.nav.foryou}
+                className="flex h-8 w-8 flex-shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#f5c518] text-xs font-black text-[#09090d] ring-2 ring-[#f5c518]/40 transition hover:scale-105"
+              >
+                {user.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt={user.displayName || "Profile"}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  (user.displayName || user.email || "S").slice(0, 1).toUpperCase()
+                )}
+              </button>
+            )}
           </div>
         </div>
       </div>

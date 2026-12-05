@@ -94,6 +94,11 @@ export function MediaCard({
 
         {/* Bottom metadata */}
         <div className="absolute inset-x-0 bottom-0 p-3">
+          {item.matchScore !== undefined && (
+            <div className="mb-1.5 inline-flex items-center rounded-md bg-emerald-400/20 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-300 ring-1 ring-emerald-400/35 backdrop-blur-md">
+              {item.matchScore}% Match
+            </div>
+          )}
           <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-white/70">
             <span className="rounded bg-[#f5c518]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#f5c518]">
               {typeLabel}

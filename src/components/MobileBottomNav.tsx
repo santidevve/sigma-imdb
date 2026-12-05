@@ -1,6 +1,6 @@
 "use client";
 
-import { Bookmark, Film, Home, Tv } from "lucide-react";
+import { Bookmark, Film, Heart, Home, Tv } from "lucide-react";
 import { UI_TEXT } from "@/lib/i18n";
 import type { LanguageCode, NavTab } from "@/lib/types";
 
@@ -21,6 +21,7 @@ export function MobileBottomNav({
 
   const items: { id: NavTab; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: "home", label: t.nav.home, icon: <Home className="h-5 w-5" /> },
+    { id: "foryou", label: t.nav.foryou, icon: <Heart className="h-5 w-5" /> },
     { id: "movie", label: t.nav.movie, icon: <Film className="h-5 w-5" /> },
     { id: "tv", label: t.nav.tv, icon: <Tv className="h-5 w-5" /> },
     {
@@ -37,7 +38,7 @@ export function MobileBottomNav({
       style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#0a0a11]/92 backdrop-blur-2xl md:hidden"
     >
-      <div className="mx-auto grid max-w-lg grid-cols-4 px-2 py-1.5">
+      <div className="mx-auto grid max-w-lg grid-cols-5 px-1.5 py-1.5">
         {items.map((item) => {
           const active = activeTab === item.id;
           return (
@@ -45,7 +46,7 @@ export function MobileBottomNav({
               key={item.id}
               type="button"
               onClick={() => onChangeTab(item.id)}
-              className={`relative flex flex-col items-center justify-center gap-1 rounded-2xl py-1.5 text-[11px] font-bold transition ${
+              className={`relative flex flex-col items-center justify-center gap-1 rounded-2xl py-1.5 text-[10px] font-bold transition ${
                 active ? "text-[#f5c518]" : "text-white/60 active:text-white"
               }`}
             >
