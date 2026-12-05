@@ -144,7 +144,7 @@ export function Navbar({
       className="fixed inset-x-0 top-0 z-40 px-2 sm:px-6"
     >
       <div className="mx-auto max-w-7xl">
-        <div className="glass-pill relative flex items-center justify-between gap-1.5 rounded-full px-2 py-1.5 shadow-[0_16px_44px_rgba(0,0,0,0.55)] sm:gap-2 sm:px-3 sm:py-2 md:flex-wrap md:rounded-3xl lg:flex-nowrap lg:rounded-full lg:px-4">
+        <div className="glass-pill relative flex items-center justify-between gap-1.5 rounded-full px-2 py-1.5 shadow-[0_16px_44px_rgba(0,0,0,0.55)] sm:gap-2 sm:px-3 sm:py-2 md:flex-wrap md:rounded-3xl xl:flex-nowrap xl:rounded-full xl:px-4">
           {/* Brand Logo */}
           <button
             type="button"
@@ -166,7 +166,7 @@ export function Navbar({
           </button>
 
           {/* Center Navigation Tabs (Desktop/Tablet; mobile uses MobileBottomNav) */}
-          <nav className="order-3 hidden w-full items-center justify-around gap-1 border-t border-white/10 pt-2 md:flex lg:order-2 lg:w-auto lg:justify-center lg:border-t-0 lg:pt-0">
+          <nav className="order-3 hidden w-full items-center justify-around gap-1 border-t border-white/10 pt-2 md:flex xl:order-2 xl:w-auto xl:justify-center xl:border-t-0 xl:pt-0">
             {navItems.map((item) => {
               const active = activeTab === item.id;
               return (
@@ -174,7 +174,7 @@ export function Navbar({
                   key={item.id}
                   type="button"
                   onClick={() => onChangeTab(item.id)}
-                  className={`flex flex-shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-semibold transition-all xl:px-3 xl:text-sm ${
+                  className={`flex flex-shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-semibold transition-all 2xl:px-3 2xl:text-sm ${
                     active
                       ? "bg-[#f5c518] text-[#09090d] shadow-[0_0_20px_rgba(245,197,24,0.35)]"
                       : "text-white/75 hover:bg-white/10 hover:text-white"
@@ -197,7 +197,7 @@ export function Navbar({
           </nav>
 
           {/* Right Controls: Kids Mode, ES/EN, Live Search */}
-          <div className="order-2 flex min-w-0 flex-1 items-center justify-end gap-1 sm:flex-initial sm:flex-shrink-0 sm:gap-2 lg:order-3">
+          <div className="order-2 flex min-w-0 flex-1 items-center justify-end gap-1 sm:flex-initial sm:flex-shrink-0 sm:gap-2 xl:order-3">
             {/* Kids Mode Toggle */}
             <button
               type="button"
@@ -210,8 +210,8 @@ export function Navbar({
               }`}
             >
               <Sparkles className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
-              <span className="hidden lg:inline">{t.nav.kidsMode}</span>
-              <span className="lg:hidden">Kids</span>
+              <span className="hidden 2xl:inline">{t.nav.kidsMode}</span>
+              <span className="2xl:hidden">Kids</span>
             </button>
 
             {/* ES / EN Switcher */}
@@ -238,7 +238,7 @@ export function Navbar({
                     setOpenDropdown(true);
                   }}
                   placeholder={t.nav.searchPlaceholder}
-                  className="w-full min-w-0 bg-transparent text-xs text-white placeholder:text-white/45 focus:outline-none sm:w-32 sm:text-sm xl:w-44"
+                  className="w-full min-w-0 bg-transparent text-xs text-white placeholder:text-white/45 focus:outline-none sm:w-32 sm:text-sm xl:w-36 2xl:w-44"
                 />
                 {query && (
                   <button

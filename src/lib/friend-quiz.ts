@@ -7,6 +7,7 @@ import {
 } from "./personalization";
 import { getGenreNameById } from "./stats";
 import type {
+  FriendQuiz,
   FriendQuizOption,
   FriendQuizQuestion,
   LanguageCode,
@@ -35,6 +36,79 @@ export function isRealPosterUrl(url: string | undefined): boolean {
   return (
     (trimmed.startsWith("https://") || trimmed.startsWith("http://")) &&
     !trimmed.includes("/api/artwork")
+  );
+}
+
+function collectKnownUserTitles(profile: UserProfile): {
+  candidateTitles: FriendQuizDistractorCandidate[];
+  knownIds: Set<number>;
+  knownLowerTitles: Set<string>;
+} {
+  const candidateTitles: FriendQuizDistractorCandidate[] = [];
+  const knownIds = new Set<number>();
+  const knownLowerTitles = new Set<string>();
+
+  for (const fav of profile.favoriteTitles ?? []) {
+    const title = fav.title?.trim();
+    if (!title || knownIds.has(fav.id)) continue;
+    knownIds.add(fav.id);
+    knownLowerTitles.add(title.toLowerCase());
+    candidateTitles.push({
+      id: fav.id,
+      title,
+      releaseYear: fav.releaseYear,
+      posterUrl: fav.posterUrl,
+    });
+  }
+
+  const topWatched = [...(profile.watchedHistory ?? [])].sort(
+    (a, b) => (b.userRating ?? b.rating) - (a.userRating ?? a.rating)
+  );
+  for (const w of topWatched) {
+    const title = w.title?.trim();
+    if (!title || knownIds.has(w.id)) continue;
+    knownIds.add(w.id);
+    knownLowerTitles.add(title.toLowerCase());
+    candidateTitles.push({
+      id: w.id,
+      title,
+      releaseYear: w.releaseYear,
+      posterUrl: w.posterUrl,
+    });
+  }
+
+  return { candidateTitles, knownIds, knownLowerTitles };
+}
+
+export function countUsableLiveDistractors(
+  profile: UserProfile,
+  catalogPool: FriendQuizDistractorCandidate[]
+): number {
+  const { knownIds, knownLowerTitles } = collectKnownUserTitles(profile);
+  const seenIds = new Set<number>(knownIds);
+  const seenLowerTitles = new Set<string>(knownLowerTitles);
+  let count = 0;
+
+  for (const raw of catalogPool) {
+    const title = raw.title?.trim();
+    if (!title || !isRealPosterUrl(raw.posterUrl)) continue;
+    const lower = title.toLowerCase();
+    if (seenIds.has(raw.id) || seenLowerTitles.has(lower)) continue;
+    seenIds.add(raw.id);
+    seenLowerTitles.add(lower);
+    count += 1;
+  }
+
+  return count;
+}
+
+export function quizHasPlaceholderFavoriteDistractors(
+  quiz: Pick<FriendQuiz, "questions">
+): boolean {
+  return quiz.questions.some(
+    (q) =>
+      q.kind === "favorite" &&
+      q.options.some((opt, idx) => idx !== q.correctIndex && !isRealPosterUrl(opt.posterUrl))
   );
 }
 
@@ -234,40 +308,27 @@ export function generateFriendQuizQuestions(
   });
 
   // Candidate favorite titles: combine onboarding favorites + highest-rated watched titles
-  const candidateTitles: {
-    id: number;
-    title: string;
-    releaseYear: string;
-    posterUrl: string;
-  }[] = [];
-  const knownIds = new Set<number>();
-  const knownLowerTitles = new Set<string>();
+  const { candidateTitles, knownIds, knownLowerTitles } = collectKnownUserTitles(profile);
 
-  for (const fav of profile.favoriteTitles ?? []) {
-    if (!fav.title || knownIds.has(fav.id)) continue;
-    knownIds.add(fav.id);
-    knownLowerTitles.add(fav.title.toLowerCase());
-    candidateTitles.push({
-      id: fav.id,
-      title: fav.title,
-      releaseYear: fav.releaseYear,
-      posterUrl: fav.posterUrl,
-    });
+  // If a favorite/watched item still has a demo /api/artwork poster, upgrade it when a live poster matches in catalogPool
+  const livePosterById = new Map<number, string>();
+  const livePosterByTitle = new Map<string, string>();
+  for (const raw of catalogPool) {
+    if (!isRealPosterUrl(raw.posterUrl)) continue;
+    if (!livePosterById.has(raw.id)) livePosterById.set(raw.id, raw.posterUrl);
+    const lower = raw.title?.trim().toLowerCase();
+    if (lower && !livePosterByTitle.has(lower)) {
+      livePosterByTitle.set(lower, raw.posterUrl);
+    }
   }
-
-  const topWatched = [...(profile.watchedHistory ?? [])].sort(
-    (a, b) => (b.userRating ?? b.rating) - (a.userRating ?? a.rating)
-  );
-  for (const w of topWatched) {
-    if (!w.title || knownIds.has(w.id)) continue;
-    knownIds.add(w.id);
-    knownLowerTitles.add(w.title.toLowerCase());
-    candidateTitles.push({
-      id: w.id,
-      title: w.title,
-      releaseYear: w.releaseYear,
-      posterUrl: w.posterUrl,
-    });
+  for (const cand of candidateTitles) {
+    if (!isRealPosterUrl(cand.posterUrl)) {
+      const upgraded =
+        livePosterById.get(cand.id) ?? livePosterByTitle.get(cand.title.toLowerCase());
+      if (upgraded) {
+        cand.posterUrl = upgraded;
+      }
+    }
   }
 
   const { livePool, fallbackPool } = buildDistractorPools(

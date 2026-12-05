@@ -16,7 +16,11 @@ import {
   getFriendQuizAttempts,
   getUserFriendQuizzes,
 } from "@/lib/firebase";
-import { generateFriendQuizQuestions, isRealPosterUrl } from "@/lib/friend-quiz";
+import {
+  countUsableLiveDistractors,
+  generateFriendQuizQuestions,
+  quizHasPlaceholderFavoriteDistractors,
+} from "@/lib/friend-quiz";
 import { UI_TEXT } from "@/lib/i18n";
 import { computeArchetype } from "@/lib/personalization";
 import type {
@@ -62,8 +66,8 @@ export function FriendQuizCreatorModal({
 
   const resolveLiveCatalogPool = useCallback(async (): Promise<CatalogItem[]> => {
     const current = catalogItemsRef.current;
-    const realPosterCount = current.filter((item) => isRealPosterUrl(item.posterUrl)).length;
-    if (realPosterCount >= 8) {
+    // Require at least 6 distinct, non-owned TMDB distractors so both Q3 and Q5 have unique real posters
+    if (countUsableLiveDistractors(profile, current) >= 6) {
       return current;
     }
 
@@ -83,12 +87,16 @@ export function FriendQuizCreatorModal({
       // Fall back to whatever catalog items are already available
     }
     return current;
-  }, [lang]);
+  }, [lang, profile]);
 
   const buildAndSaveQuiz = useCallback(
-    async (existingId?: string, existingCreatedAt?: number) => {
+    async (
+      existingId?: string,
+      existingCreatedAt?: number,
+      preloadedCatalog?: CatalogItem[]
+    ) => {
       const archetype = computeArchetype(profile);
-      const liveCatalog = await resolveLiveCatalogPool();
+      const liveCatalog = preloadedCatalog ?? (await resolveLiveCatalogPool());
       const questions = generateFriendQuizQuestions(
         profile,
         displayName,
@@ -119,8 +127,22 @@ export function FriendQuizCreatorModal({
       if (!activeQuiz) {
         activeQuiz = await buildAndSaveQuiz();
       }
-      setQuiz(activeQuiz);
       const board = await getFriendQuizAttempts(activeQuiz.id);
+
+      // Auto-upgrade legacy pre-fix quizzes that still hold /api/artwork distractors
+      // when no friends have taken them yet and real TMDB distractors are available.
+      if (board.length === 0 && quizHasPlaceholderFavoriteDistractors(activeQuiz)) {
+        const liveCatalog = await resolveLiveCatalogPool();
+        if (countUsableLiveDistractors(profile, liveCatalog) >= 3) {
+          activeQuiz = await buildAndSaveQuiz(
+            activeQuiz.id,
+            activeQuiz.createdAt,
+            liveCatalog
+          );
+        }
+      }
+
+      setQuiz(activeQuiz);
       setAttempts(board);
     } catch {
       setLoadError(
@@ -131,7 +153,7 @@ export function FriendQuizCreatorModal({
     } finally {
       setLoading(false);
     }
-  }, [buildAndSaveQuiz, lang, user.uid]);
+  }, [buildAndSaveQuiz, lang, profile, resolveLiveCatalogPool, user.uid]);
 
   useEffect(() => {
     let active = true;

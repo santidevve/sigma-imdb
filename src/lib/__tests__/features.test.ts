@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import {
+  countUsableLiveDistractors,
   generateFriendQuizQuestions,
   getFriendQuizTier,
   isRealPosterUrl,
+  quizHasPlaceholderFavoriteDistractors,
   type FriendQuizDistractorCandidate,
 } from "../friend-quiz";
 import {
@@ -508,6 +510,74 @@ test("generateFriendQuizQuestions: partial live TMDB catalog cleanly tops up wit
   assert.equal(new Set(labels).size, 4);
   assert.ok(labels.includes("Dune: Part Two"));
   assert.ok(labels.includes("Oppenheimer"));
+});
+
+test("countUsableLiveDistractors: deduplicates repeated catalog rows and excludes user favorites/watched", () => {
+  const profile = makeBaseProfile();
+  const duplicateHeavyPool: FriendQuizDistractorCandidate[] = [
+    // User's favorites repeated — must count as 0
+    { id: 27205, title: "Inception", releaseYear: "2010", posterUrl: "https://image.tmdb.org/t/p/w500/inc.jpg" },
+    { id: 157336, title: "Interstellar", releaseYear: "2014", posterUrl: "https://image.tmdb.org/t/p/w500/int.jpg" },
+    // Same 3 movies repeated 3 times each across hero/rows/personalized (9 raw entries, only 3 usable)
+    { id: 693134, title: "Dune: Part Two", releaseYear: "2024", posterUrl: "https://image.tmdb.org/t/p/w500/dune2.jpg" },
+    { id: 693134, title: "Dune: Part Two", releaseYear: "2024", posterUrl: "https://image.tmdb.org/t/p/w500/dune2.jpg" },
+    { id: 999001, title: "  dune: part two ", releaseYear: "2024", posterUrl: "https://image.tmdb.org/t/p/w500/dune2.jpg" },
+    { id: 872585, title: "Oppenheimer", releaseYear: "2023", posterUrl: "https://image.tmdb.org/t/p/w500/opp.jpg" },
+    { id: 872585, title: "Oppenheimer", releaseYear: "2023", posterUrl: "https://image.tmdb.org/t/p/w500/opp.jpg" },
+    { id: 496243, title: "Parasite", releaseYear: "2019", posterUrl: "https://image.tmdb.org/t/p/w500/par.jpg" },
+    { id: 496243, title: "Parasite", releaseYear: "2019", posterUrl: "https://image.tmdb.org/t/p/w500/par.jpg" },
+    // Placeholder poster — must count as 0
+    { id: 777, title: "Demo Placeholder", releaseYear: "2020", posterUrl: "/api/artwork?type=movie&id=777" },
+  ];
+
+  // Raw real-poster count is 9 (>= 8), but usable distinct distractors is only 3 (< 6)!
+  assert.equal(countUsableLiveDistractors(profile, duplicateHeavyPool), 3);
+});
+
+test("generateFriendQuizQuestions: trims whitespace favorites, upgrades demo favorite posters from live catalog, and quizHasPlaceholderFavoriteDistractors detects legacy quizzes", () => {
+  const profile = makeBaseProfile({
+    favoriteTitles: [
+      {
+        id: 27205,
+        mediaType: "movie",
+        title: "  Inception  ",
+        posterUrl: "/api/artwork?type=movie&id=27205&variant=poster&lang=es",
+        releaseYear: "2010",
+        rating: 8.8,
+        genreIds: [878],
+      },
+    ],
+  });
+
+  const legacyQuestions = generateFriendQuizQuestions(profile, "Santiago", "es", () => 0.4, []);
+  assert.equal(quizHasPlaceholderFavoriteDistractors({ questions: legacyQuestions }), true);
+
+  const liveCatalog: FriendQuizDistractorCandidate[] = [
+    { id: 99927205, title: "Inception", releaseYear: "2010", posterUrl: "https://image.tmdb.org/t/p/w500/inc-live.jpg" },
+    { id: 693134, title: "Dune: Part Two", releaseYear: "2024", posterUrl: "https://image.tmdb.org/t/p/w500/dune2.jpg" },
+    { id: 872585, title: "Oppenheimer", releaseYear: "2023", posterUrl: "https://image.tmdb.org/t/p/w500/opp.jpg" },
+    { id: 496243, title: "Parasite", releaseYear: "2019", posterUrl: "https://image.tmdb.org/t/p/w500/par.jpg" },
+  ];
+
+  const upgradedQuestions = generateFriendQuizQuestions(
+    profile,
+    "Santiago",
+    "es",
+    () => 0.4,
+    liveCatalog
+  );
+  assert.equal(quizHasPlaceholderFavoriteDistractors({ questions: upgradedQuestions }), false);
+
+  const favQ1 = upgradedQuestions.find((q) => q.id === "q-favorite-1");
+  assert.ok(favQ1);
+  assert.equal(favQ1.options[favQ1.correctIndex]?.label, "Inception");
+  assert.equal(
+    favQ1.options[favQ1.correctIndex]?.posterUrl,
+    "https://image.tmdb.org/t/p/w500/inc-live.jpg"
+  );
+  // "Inception" must NOT also appear as a distractor
+  const labels = favQ1.options.map((o) => o.label.toLowerCase());
+  assert.equal(new Set(labels).size, 4);
 });
 
 console.log(`All ${passed} tests passed!`);
