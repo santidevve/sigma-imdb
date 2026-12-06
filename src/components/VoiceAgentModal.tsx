@@ -159,6 +159,10 @@ export function VoiceAgentModal({
   const [liveUserText, setLiveUserText] = useState("");
   const [assistantSubtitle, setAssistantSubtitle] = useState("");
   const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [voiceStyle, setVoiceStyle] = useState<"female" | "male">(() => {
+    if (typeof window === "undefined") return "female";
+    return window.localStorage.getItem("sigma_voice_style") === "male" ? "male" : "female";
+  });
   const [handsFree, setHandsFree] = useState(true);
   const [showKeyboard, setShowKeyboard] = useState(false);
   const [draftInput, setDraftInput] = useState("");
@@ -169,9 +173,13 @@ export function VoiceAgentModal({
   const audioCtxRef = useRef<AudioContext | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const meterRafRef = useRef<number>(0);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
   const handsFreeRef = useRef(handsFree);
   const voiceEnabledRef = useRef(voiceEnabled);
+  const voiceStyleRef = useRef(voiceStyle);
   const mountedRef = useRef(true);
   const startListeningRef = useRef<() => void>(() => {});
   const sendMessageRef = useRef<(text: string) => Promise<void>>(async () => {});
@@ -184,6 +192,13 @@ export function VoiceAgentModal({
   useEffect(() => {
     voiceEnabledRef.current = voiceEnabled;
   }, [voiceEnabled]);
+
+  useEffect(() => {
+    voiceStyleRef.current = voiceStyle;
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("sigma_voice_style", voiceStyle);
+    }
+  }, [voiceStyle]);
 
   const profileContext: VoiceAgentProfileContext = useMemo(
     () => ({
@@ -281,6 +296,26 @@ export function VoiceAgentModal({
   }, []);
 
   const cancelSpeech = useCallback(() => {
+    if (ttsAbortRef.current) {
+      ttsAbortRef.current.abort();
+      ttsAbortRef.current = null;
+    }
+    if (audioElRef.current) {
+      try {
+        audioElRef.current.onended = null;
+        audioElRef.current.onerror = null;
+        audioElRef.current.onplay = null;
+        audioElRef.current.pause();
+        audioElRef.current.currentTime = 0;
+      } catch {
+        // ignore
+      }
+      audioElRef.current = null;
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       try {
         window.speechSynthesis.cancel();
@@ -303,26 +338,12 @@ export function VoiceAgentModal({
     stopAudioMeter();
   }, [stopAudioMeter]);
 
-  const speakText = useCallback(
+  const speakWithBrowserFallback = useCallback(
     (text: string) => {
-      if (
-        !voiceEnabledRef.current ||
-        typeof window === "undefined" ||
-        !("speechSynthesis" in window) ||
-        !text.trim()
-      ) {
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
         setStatus("idle");
-        if (handsFreeRef.current && mountedRef.current && speechSupported) {
-          setTimeout(() => {
-            if (mountedRef.current && handsFreeRef.current) {
-              startListeningRef.current();
-            }
-          }, 420);
-        }
         return;
       }
-
-      cancelSpeech();
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = lang === "es" ? "es-MX" : "en-US";
       utterance.rate = 1.03;
@@ -338,7 +359,6 @@ export function VoiceAgentModal({
       utterance.onstart = () => {
         if (!mountedRef.current) return;
         setStatus("speaking");
-        // Enable low-latency voice barge-in while speaking in hands-free mode
         if (handsFreeRef.current && speechSupported) {
           void startAudioMeter(() => {
             if (!mountedRef.current) return;
@@ -375,6 +395,107 @@ export function VoiceAgentModal({
       }
     },
     [cancelSpeech, lang, speechSupported, startAudioMeter, stopAudioMeter]
+  );
+
+  const speakText = useCallback(
+    (text: string) => {
+      if (!voiceEnabledRef.current || !text.trim()) {
+        setStatus("idle");
+        if (handsFreeRef.current && mountedRef.current && speechSupported) {
+          setTimeout(() => {
+            if (mountedRef.current && handsFreeRef.current) {
+              startListeningRef.current();
+            }
+          }, 220);
+        }
+        return;
+      }
+
+      cancelSpeech();
+      const controller = new AbortController();
+      ttsAbortRef.current = controller;
+      setStatus("speaking");
+
+      void (async () => {
+        try {
+          const res = await fetch("/api/voice-tts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text,
+              lang,
+              voiceStyle: voiceStyleRef.current,
+            }),
+            signal: controller.signal,
+          });
+
+          if (!res.ok) throw new Error("TTS_HTTP_ERROR");
+          const blob = await res.blob();
+          if (!mountedRef.current || controller.signal.aborted) return;
+
+          const url = URL.createObjectURL(blob);
+          audioUrlRef.current = url;
+          const audio = new Audio(url);
+          audio.preload = "auto";
+          audioElRef.current = audio;
+
+          audio.onplay = () => {
+            if (!mountedRef.current) return;
+            setStatus("speaking");
+            if (handsFreeRef.current && speechSupported) {
+              void startAudioMeter(() => {
+                if (!mountedRef.current) return;
+                cancelSpeech();
+                stopAudioMeter();
+                startListeningRef.current();
+              });
+            }
+          };
+
+          audio.onended = () => {
+            if (!mountedRef.current) return;
+            stopAudioMeter();
+            if (audioUrlRef.current === url) {
+              URL.revokeObjectURL(url);
+              audioUrlRef.current = null;
+            }
+            audioElRef.current = null;
+            setStatus("idle");
+            if (handsFreeRef.current && speechSupported) {
+              setTimeout(() => {
+                if (mountedRef.current && handsFreeRef.current) {
+                  startListeningRef.current();
+                }
+              }, 120);
+            }
+          };
+
+          audio.onerror = () => {
+            if (!mountedRef.current || controller.signal.aborted) return;
+            stopAudioMeter();
+            if (audioUrlRef.current === url) {
+              URL.revokeObjectURL(url);
+              audioUrlRef.current = null;
+            }
+            audioElRef.current = null;
+            speakWithBrowserFallback(text);
+          };
+
+          await audio.play();
+        } catch {
+          if (!mountedRef.current || controller.signal.aborted) return;
+          speakWithBrowserFallback(text);
+        }
+      })();
+    },
+    [
+      cancelSpeech,
+      lang,
+      speakWithBrowserFallback,
+      speechSupported,
+      startAudioMeter,
+      stopAudioMeter,
+    ]
   );
 
   const sendMessage = useCallback(
@@ -710,6 +831,23 @@ export function VoiceAgentModal({
         </div>
 
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setVoiceStyle((prev) => (prev === "female" ? "male" : "female"))}
+            title={lang === "es" ? "Cambiar timbre de voz" : "Switch voice timbre"}
+            className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-medium text-white/65 transition hover:border-white/25 hover:text-white"
+          >
+            <span>
+              {voiceStyle === "female"
+                ? lang === "es"
+                  ? "Voz F"
+                  : "Voice F"
+                : lang === "es"
+                  ? "Voz M"
+                  : "Voice M"}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={() => {
