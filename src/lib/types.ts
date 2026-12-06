@@ -405,6 +405,7 @@ export interface VoiceAgentProfileContext {
   traits: PersonalityTraitId[];
   favoriteTitles: FavoriteTitleSeed[];
   watchedKeys?: string[];
+  watchlist?: CatalogItem[];
 }
 
 export interface VoiceAgentRequest {

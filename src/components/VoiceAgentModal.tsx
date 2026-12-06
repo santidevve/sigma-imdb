@@ -192,8 +192,16 @@ export function VoiceAgentModal({
       traits: profile.traits,
       favoriteTitles: profile.favoriteTitles,
       watchedKeys: (profile.watchedHistory ?? []).map((w) => `${w.mediaType}:${w.id}`),
+      watchlist: (profile.watchlist ?? []).slice(0, 20),
     }),
-    [displayName, profile.favoriteTitles, profile.mood, profile.traits, profile.watchedHistory]
+    [
+      displayName,
+      profile.favoriteTitles,
+      profile.mood,
+      profile.traits,
+      profile.watchedHistory,
+      profile.watchlist,
+    ]
   );
 
   const stopAudioMeter = useCallback(() => {
@@ -210,10 +218,16 @@ export function VoiceAgentModal({
     setAudioLevel(0);
   }, []);
 
-  const startAudioMeter = useCallback(async () => {
+  const startAudioMeter = useCallback(async (onBargeIn?: () => void) => {
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
       if (!mountedRef.current) {
         stream.getTracks().forEach((t) => t.stop());
         return;
@@ -232,6 +246,10 @@ export function VoiceAgentModal({
       src.connect(analyser);
 
       const data = new Uint8Array(analyser.frequencyBinCount);
+      const startedAt = performance.now();
+      let hotFrames = 0;
+      let bargeTriggered = false;
+
       const tick = () => {
         if (!mountedRef.current || !audioCtxRef.current) return;
         analyser.getByteFrequencyData(data);
@@ -239,6 +257,21 @@ export function VoiceAgentModal({
         for (let i = 0; i < data.length; i++) sum += data[i];
         const avg = sum / data.length / 180;
         setAudioLevel(Math.min(1, avg));
+
+        // Low-latency voice barge-in while Sigma is speaking (ignores first 450ms)
+        if (onBargeIn && !bargeTriggered && performance.now() - startedAt > 450) {
+          if (avg > 0.26) {
+            hotFrames += 1;
+            if (hotFrames >= 3) {
+              bargeTriggered = true;
+              onBargeIn();
+              return;
+            }
+          } else {
+            hotFrames = 0;
+          }
+        }
+
         meterRafRef.current = requestAnimationFrame(tick);
       };
       meterRafRef.current = requestAnimationFrame(tick);
@@ -303,31 +336,45 @@ export function VoiceAgentModal({
       if (best) utterance.voice = best;
 
       utterance.onstart = () => {
-        if (mountedRef.current) setStatus("speaking");
+        if (!mountedRef.current) return;
+        setStatus("speaking");
+        // Enable low-latency voice barge-in while speaking in hands-free mode
+        if (handsFreeRef.current && speechSupported) {
+          void startAudioMeter(() => {
+            if (!mountedRef.current) return;
+            cancelSpeech();
+            stopAudioMeter();
+            startListeningRef.current();
+          });
+        }
       };
       utterance.onend = () => {
         if (!mountedRef.current) return;
+        stopAudioMeter();
         setStatus("idle");
         if (handsFreeRef.current && speechSupported) {
           setTimeout(() => {
             if (mountedRef.current && handsFreeRef.current) {
               startListeningRef.current();
             }
-          }, 360);
+          }, 120);
         }
       };
       utterance.onerror = () => {
-        if (mountedRef.current) setStatus("idle");
+        if (!mountedRef.current) return;
+        stopAudioMeter();
+        setStatus("idle");
       };
 
       setStatus("speaking");
       try {
         window.speechSynthesis.speak(utterance);
       } catch {
+        stopAudioMeter();
         setStatus("idle");
       }
     },
-    [cancelSpeech, lang, speechSupported]
+    [cancelSpeech, lang, speechSupported, startAudioMeter, stopAudioMeter]
   );
 
   const sendMessage = useCallback(

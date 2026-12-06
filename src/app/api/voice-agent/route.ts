@@ -231,6 +231,19 @@ export async function POST(request: NextRequest) {
           .filter((k): k is string => typeof k === "string" && k.length <= 32)
           .slice(0, 200)
       : [],
+    watchlist: Array.isArray(body.profile?.watchlist)
+      ? body.profile.watchlist
+          .filter(
+            (item): item is CatalogItem =>
+              Boolean(item) &&
+              typeof item.id === "number" &&
+              Number.isInteger(item.id) &&
+              item.id > 0 &&
+              (item.mediaType === "movie" || item.mediaType === "tv") &&
+              typeof item.title === "string"
+          )
+          .slice(0, 24)
+      : [],
   };
 
   const prevConstraints = body.constraints
@@ -249,6 +262,73 @@ export async function POST(request: NextRequest) {
         )
         .slice(0, 6)
     : [];
+
+  // Ultra-fast path: user explicitly asks to see their saved "Mi Lista" / watchlist
+  if (!skipNlu && message.trim().length > 0) {
+    const normMsg = normalizeForNlu(message);
+    const asksWatchlist =
+      /\b(mi lista|mis guardadas|mis peliculas guardadas|ver lista|mostrar lista|muestrame mi lista|que tengo en mi lista|my list|my watchlist|saved movies|saved list)\b/.test(
+        normMsg
+      ) && !/\b(guarda|guardar|agrega|agregar|save|add)\b/.test(normMsg);
+
+    if (asksWatchlist) {
+      const saved = profile.watchlist ?? [];
+      if (saved.length === 0) {
+        const emptyReply =
+          lang === "es"
+            ? "Tu lista todavía está vacía. Dime qué género o ánimo te provoca hoy y guardamos tu primera película."
+            : "Your list is still empty. Tell me what mood or genre you're in for and we'll save your first pick.";
+        const response: VoiceAgentResponse = {
+          reply: emptyReply,
+          spokenText: sanitizeForSpeech(emptyReply),
+          intent: "clarify",
+          constraints: prevConstraints,
+          recommendations: [],
+          pitchReasons: {},
+          suggestedReplies:
+            lang === "es"
+              ? ["Algo de suspenso corto", "Comedia para desconectar", "Sorpréndeme"]
+              : ["A tight thriller", "Feel-good comedy", "Surprise me"],
+          action: { type: "none" },
+          detectedMood: null,
+          engine: "concierge",
+          isDemo: false,
+        };
+        return NextResponse.json(response);
+      }
+
+      const topSaved = saved.slice(0, 3);
+      const titlesText = topSaved.map((s) => s.title).join(", ");
+      const reply =
+        lang === "es"
+          ? `Tienes ${saved.length} ${saved.length === 1 ? "título guardado" : "títulos guardados"} en Mi Lista. Aquí tienes ${topSaved.length === 1 ? "tu guardado" : "los primeros"}: ${titlesText}. ¿Ponemos el tráiler de alguno?`
+          : `You have ${saved.length} saved ${saved.length === 1 ? "title" : "titles"} in My List. Here ${topSaved.length === 1 ? "is your pick" : "are the top ones"}: ${titlesText}. Want me to play a trailer?`;
+
+      const pitchReasons: Record<string, string> = {};
+      for (const item of topSaved) {
+        pitchReasons[`${item.mediaType}:${item.id}`] =
+          lang === "es" ? "Guardada en Mi Lista" : "Saved in My List";
+      }
+
+      const response: VoiceAgentResponse = {
+        reply,
+        spokenText: sanitizeForSpeech(reply),
+        intent: "recommend",
+        constraints: prevConstraints,
+        recommendations: topSaved,
+        pitchReasons,
+        suggestedReplies:
+          lang === "es"
+            ? ["Pon el tráiler de la #1", "Abre detalles de la #1", "Recomiéndame algo distinto"]
+            : ["Play #1 trailer", "Open #1 details", "Recommend something new"],
+        action: { type: "none" },
+        detectedMood: null,
+        engine: "concierge",
+        isDemo: false,
+      };
+      return NextResponse.json(response);
+    }
+  }
 
   // Primary engine: Vercel AI SDK + AI Gateway (OIDC) with real TMDB Tool Calling & voice UI actions
   if (!skipNlu && message.trim().length > 0) {
