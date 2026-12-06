@@ -893,3 +893,131 @@ export async function discoverVoiceCatalog(
     results: res.results.map((r) => mapTmdbItem(r, query.type)),
   };
 }
+
+interface TmdbCreditsPersonItem {
+  id: number;
+  name: string;
+  known_for_department?: string;
+}
+
+interface TmdbCreditsPersonResponse {
+  results: TmdbCreditsPersonItem[];
+}
+
+interface TmdbPersonCombinedCredits {
+  cast?: (TmdbRawItem & { character?: string })[];
+  crew?: (TmdbRawItem & { job?: string; department?: string })[];
+}
+
+export async function searchPersonCredits(
+  personQuery: string,
+  lang: LanguageCode,
+  kids: boolean
+): Promise<{ personName: string | null; department: string | null; items: CatalogItem[] }> {
+  if (!getTmdbKey()) {
+    return { personName: null, department: null, items: [] };
+  }
+
+  const language = toTmdbLang(lang);
+  const searchRes = await tmdbFetch<TmdbCreditsPersonResponse>("/search/person", {
+    query: personQuery,
+    language,
+    include_adult: false,
+    page: 1,
+  });
+
+  const person = searchRes?.results?.[0];
+  if (!person) {
+    return { personName: null, department: null, items: [] };
+  }
+
+  const credits = await tmdbFetch<TmdbPersonCombinedCredits>(
+    `/person/${person.id}/combined_credits`,
+    { language }
+  );
+
+  const isDirector = (person.known_for_department || "").toLowerCase() === "directing";
+  const crewDirecting = (credits?.crew ?? []).filter(
+    (c) => c.job === "Director" || c.job === "Creator" || c.department === "Directing"
+  );
+  const castItems = credits?.cast ?? [];
+  const rawPool = isDirector && crewDirecting.length > 0
+    ? [...crewDirecting, ...castItems]
+    : [...castItems, ...crewDirecting];
+
+  const seen = new Set<string>();
+  const mapped: CatalogItem[] = [];
+  for (const raw of rawPool) {
+    if (raw.media_type !== "movie" && raw.media_type !== "tv") continue;
+    if (raw.adult) continue;
+    const key = `${raw.media_type}:${raw.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const item = mapTmdbItem(raw, raw.media_type);
+    if (kids) {
+      const kidSafe =
+        item.genreIds.includes(16) ||
+        item.genreIds.includes(10751) ||
+        item.genreIds.includes(10762);
+      if (!kidSafe || item.genreIds.includes(27) || item.genreIds.includes(80)) continue;
+    }
+    if (item.voteCount < 40 && item.rating < 6.5) continue;
+    mapped.push(item);
+  }
+
+  mapped.sort(
+    (a, b) =>
+      b.rating * 1.4 +
+      Math.log10(b.voteCount + 10) * 2.2 -
+      (a.rating * 1.4 + Math.log10(a.voteCount + 10) * 2.2)
+  );
+
+  return {
+    personName: person.name,
+    department: person.known_for_department ?? null,
+    items: mapped.slice(0, 12),
+  };
+}
+
+export async function searchDirectTitles(
+  query: string,
+  lang: LanguageCode,
+  kids: boolean
+): Promise<CatalogItem[]> {
+  if (!getTmdbKey()) {
+    const demo = getDemoSearchCatalog(query, "all", lang, kids);
+    return demo.results.slice(0, 8);
+  }
+
+  const language = toTmdbLang(lang);
+  const res = await tmdbFetch<TmdbListResponse>("/search/multi", {
+    query,
+    language,
+    include_adult: false,
+    page: 1,
+  });
+
+  if (!res?.results?.length) return [];
+
+  const seen = new Set<string>();
+  const items: CatalogItem[] = [];
+  for (const raw of res.results) {
+    if (raw.media_type !== "movie" && raw.media_type !== "tv") continue;
+    if (raw.adult) continue;
+    const key = `${raw.media_type}:${raw.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const item = mapTmdbItem(raw, raw.media_type);
+    if (kids) {
+      const kidSafe =
+        item.genreIds.includes(16) ||
+        item.genreIds.includes(10751) ||
+        item.genreIds.includes(10762);
+      if (!kidSafe || item.genreIds.includes(27) || item.genreIds.includes(80)) continue;
+    }
+    items.push(item);
+  }
+
+  return items.slice(0, 8);
+}

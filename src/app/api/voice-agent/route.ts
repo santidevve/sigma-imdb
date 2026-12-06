@@ -11,6 +11,7 @@ import type {
   VoiceAgentRequest,
   VoiceAgentResponse,
 } from "@/lib/types";
+import { runVoiceAgentLlm } from "@/lib/voice-agent-llm";
 import {
   buildConciergeDialogue,
   buildPitchReasons,
@@ -220,6 +221,22 @@ export async function POST(request: NextRequest) {
   const currentPicks: CatalogItem[] = Array.isArray(body.currentPicks)
     ? body.currentPicks.slice(0, 6)
     : [];
+
+  // Primary engine: Vercel AI SDK + AI Gateway (OIDC) with real TMDB Tool Calling & voice UI actions
+  if (!skipNlu && message.trim().length > 0) {
+    const llmResponse = await runVoiceAgentLlm({
+      message,
+      history,
+      constraints: prevConstraints,
+      currentPicks,
+      profile,
+      lang,
+      kids,
+    });
+    if (llmResponse) {
+      return NextResponse.json(llmResponse);
+    }
+  }
 
   const parsed = skipNlu
     ? {

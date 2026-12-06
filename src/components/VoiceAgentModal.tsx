@@ -2,10 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AudioLines,
   Check,
   Info,
-  Loader2,
+  Keyboard,
   Mic,
   MicOff,
   Play,
@@ -13,14 +12,11 @@ import {
   Radio,
   RotateCcw,
   Send,
-  Sparkles,
   Star,
   Volume2,
   VolumeX,
   X,
 } from "lucide-react";
-import { UI_TEXT } from "@/lib/i18n";
-import { getMoodById } from "@/lib/personalization";
 import type {
   CatalogItem,
   LanguageCode,
@@ -30,14 +26,9 @@ import type {
   VoiceAgentProfileContext,
   VoiceAgentResponse,
   VoiceAgentTurn,
-  VoiceConstraintChip,
 } from "@/lib/types";
-import {
-  buildConstraintChips,
-  buildInitialGreeting,
-  createInitialConstraints,
-  removeConstraintChip,
-} from "@/lib/voice-agent";
+import { createInitialConstraints } from "@/lib/voice-agent";
+import { ParticleVoiceWave, type ParticleWaveStatus } from "./ParticleVoiceWave";
 
 // Minimal typed interfaces for browser Web Speech API (Chrome, Safari, Edge)
 interface BrowserSpeechRecognitionAlternative {
@@ -80,8 +71,6 @@ interface BrowserSpeechRecognition extends EventTarget {
 
 type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;
 
-type VoiceOrbStatus = "idle" | "listening" | "thinking" | "speaking";
-
 interface VoiceAgentModalProps {
   profile: UserProfile;
   displayName: string;
@@ -118,33 +107,13 @@ function pickBestVoice(
       ? ["natural", "neural", "google", "dalia", "paulina", "monica", "elena", "sabina", "es-mx", "es-es"]
       : ["natural", "neural", "google", "samantha", "aria", "jenny", "en-us"];
 
-  const scored = matching
-    .map((v) => {
-      const hay = `${v.name} ${v.lang}`.toLowerCase();
-      let score = 0;
-      preferredKeywords.forEach((kw, idx) => {
-        if (hay.includes(kw)) score += 20 - idx;
-      });
-      if (!v.localService) score += 4;
-      return { voice: v, score };
-    })
-    .sort((a, b) => b.score - a.score);
-
-  return scored[0]?.voice ?? matching[0] ?? null;
-}
-
-function renderFormattedText(text: string): React.ReactNode {
-  const parts = text.split(/(\*\*[^*]+\*\*)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
-      return (
-        <strong key={idx} className="font-extrabold text-[#f5c518]">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    return <span key={idx}>{part}</span>;
-  });
+  for (const kw of preferredKeywords) {
+    const found = matching.find(
+      (v) => v.name.toLowerCase().includes(kw) || v.lang.toLowerCase().includes(kw)
+    );
+    if (found) return found;
+  }
+  return matching[0] ?? null;
 }
 
 export function VoiceAgentModal({
@@ -159,226 +128,363 @@ export function VoiceAgentModal({
   onChangeMood,
   onClose,
 }: VoiceAgentModalProps) {
-  const t = UI_TEXT[lang];
+  const firstName = useMemo(() => {
+    const clean = (displayName || "").trim();
+    if (!clean) return lang === "es" ? "Cinéfilo" : "there";
+    return clean.split(/\s+/)[0].slice(0, 22);
+  }, [displayName, lang]);
 
-  const profileContext: VoiceAgentProfileContext = useMemo(
-    () => ({
-      displayName,
-      mood: profile.mood,
-      traits: profile.traits,
-      favoriteTitles: profile.favoriteTitles,
-      watchedKeys: (profile.watchedHistory ?? []).map((w) => `${w.mediaType}-${w.id}`),
-    }),
-    [displayName, profile.mood, profile.traits, profile.favoriteTitles, profile.watchedHistory]
-  );
-
-  const initialGreeting = useMemo(
-    () => buildInitialGreeting(profileContext, lang),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    []
-  );
-
-  const [turns, setTurns] = useState<VoiceAgentTurn[]>(() => [
-    {
-      id: "greeting-0",
-      role: "assistant",
-      text: initialGreeting.reply,
-      spokenText: initialGreeting.spokenText,
-      timestamp: Date.now(),
-    },
-  ]);
+  const [status, setStatus] = useState<ParticleWaveStatus>("idle");
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [turns, setTurns] = useState<VoiceAgentTurn[]>([]);
   const [constraints, setConstraints] = useState<VoiceAgentConstraints>(() =>
     createInitialConstraints(null)
   );
   const [currentPicks, setCurrentPicks] = useState<CatalogItem[]>([]);
-  const [suggestedReplies, setSuggestedReplies] = useState<string[]>(
-    () => initialGreeting.suggestedReplies
+  const [pitchReasons, setPitchReasons] = useState<Record<string, string>>({});
+  const [suggestedReplies, setSuggestedReplies] = useState<string[]>(() =>
+    lang === "es"
+      ? [
+          "Algo de ciencia ficción que me vuele la cabeza",
+          "Una comedia ligera para hoy",
+          "Películas de Christopher Nolan",
+        ]
+      : [
+          "A mind-bending sci-fi movie",
+          "A light comedy for tonight",
+          "Christopher Nolan films",
+        ]
   );
-  const [orbStatus, setOrbStatus] = useState<VoiceOrbStatus>("idle");
-  const [interimTranscript, setInterimTranscript] = useState("");
-  const [inputText, setInputText] = useState("");
-  const [voiceMuted, setVoiceMuted] = useState(false);
+
+  const [liveUserText, setLiveUserText] = useState("");
+  const [assistantSubtitle, setAssistantSubtitle] = useState("");
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [handsFree, setHandsFree] = useState(true);
-  const [micSupported] = useState<boolean>(() => Boolean(getSpeechRecognitionCtor()));
-  const [micNotice, setMicNotice] = useState<string | null>(null);
-  const [audioLevel, setAudioLevel] = useState(0);
-  const [detectedMoodOffer, setDetectedMoodOffer] = useState<MoodId | null>(null);
-  const [moodSynced, setMoodSynced] = useState(false);
+  const [showKeyboard, setShowKeyboard] = useState(false);
+  const [draftInput, setDraftInput] = useState("");
+  const [speechSupported] = useState(() => Boolean(getSpeechRecognitionCtor()));
+  const [micError, setMicError] = useState<string | null>(null);
 
-  // Refs to keep async speech callbacks synced with latest React state
-  const constraintsRef = useRef(constraints);
-  const currentPicksRef = useRef(currentPicks);
-  const turnsRef = useRef(turns);
-  const handsFreeRef = useRef(handsFree);
-  const voiceMutedRef = useRef(voiceMuted);
-  const mountedRef = useRef(true);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
-  const finalTranscriptRef = useRef("");
-  const latestTranscriptRef = useRef("");
-  const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const rafRef = useRef<number | null>(null);
-  const autoListenTimerRef = useRef<number | null>(null);
-  const actionTimerRef = useRef<number | null>(null);
-  const speechWatchdogRef = useRef<number | null>(null);
-  const requestSeqRef = useRef(0);
-  const fetchAbortRef = useRef<AbortController | null>(null);
-  const chatScrollRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    constraintsRef.current = constraints;
-  }, [constraints]);
-
-  useEffect(() => {
-    currentPicksRef.current = currentPicks;
-  }, [currentPicks]);
-
-  useEffect(() => {
-    turnsRef.current = turns;
-  }, [turns]);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const meterRafRef = useRef<number>(0);
+  const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
+  const handsFreeRef = useRef(handsFree);
+  const voiceEnabledRef = useRef(voiceEnabled);
+  const mountedRef = useRef(true);
+  const startListeningRef = useRef<() => void>(() => {});
+  const sendMessageRef = useRef<(text: string) => Promise<void>>(async () => {});
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     handsFreeRef.current = handsFree;
   }, [handsFree]);
 
   useEffect(() => {
-    voiceMutedRef.current = voiceMuted;
-  }, [voiceMuted]);
+    voiceEnabledRef.current = voiceEnabled;
+  }, [voiceEnabled]);
 
-  const clearAutoListenTimer = useCallback(() => {
-    if (autoListenTimerRef.current !== null) {
-      window.clearTimeout(autoListenTimerRef.current);
-      autoListenTimerRef.current = null;
-    }
-  }, []);
+  const profileContext: VoiceAgentProfileContext = useMemo(
+    () => ({
+      displayName: displayName || "",
+      mood: profile.mood,
+      traits: profile.traits,
+      favoriteTitles: profile.favoriteTitles,
+      watchedKeys: (profile.watchedHistory ?? []).map((w) => `${w.mediaType}:${w.id}`),
+    }),
+    [displayName, profile.favoriteTitles, profile.mood, profile.traits, profile.watchedHistory]
+  );
 
-  const clearActionTimer = useCallback(() => {
-    if (actionTimerRef.current !== null) {
-      window.clearTimeout(actionTimerRef.current);
-      actionTimerRef.current = null;
-    }
-  }, []);
-
-  const clearSpeechWatchdog = useCallback(() => {
-    if (speechWatchdogRef.current !== null) {
-      window.clearTimeout(speechWatchdogRef.current);
-      speechWatchdogRef.current = null;
-    }
-  }, []);
-
-  const stopAudioVisualizer = useCallback(() => {
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach((tr) => tr.stop());
-      mediaStreamRef.current = null;
+  const stopAudioMeter = useCallback(() => {
+    cancelAnimationFrame(meterRafRef.current);
+    meterRafRef.current = 0;
+    if (micStreamRef.current) {
+      micStreamRef.current.getTracks().forEach((t) => t.stop());
+      micStreamRef.current = null;
     }
     if (audioCtxRef.current) {
-      void audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current.close().catch(() => {});
       audioCtxRef.current = null;
     }
     setAudioLevel(0);
   }, []);
 
-  const stopListening = useCallback(
-    (abort = false) => {
-      clearAutoListenTimer();
-      const activeRec = recognitionRef.current;
-      if (abort) {
-        // Detach reference & clear buffers BEFORE abort() so async onend can never submit a ghost turn
-        recognitionRef.current = null;
-        finalTranscriptRef.current = "";
-        latestTranscriptRef.current = "";
-        setInterimTranscript("");
+  const startAudioMeter = useCallback(async () => {
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
       }
-      if (activeRec) {
-        try {
-          if (abort) activeRec.abort();
-          else activeRec.stop();
-        } catch {
-          // Ignore already stopped recognition
-          if (!abort) recognitionRef.current = null;
-        }
-      }
-      stopAudioVisualizer();
-    },
-    [clearAutoListenTimer, stopAudioVisualizer]
-  );
+      micStreamRef.current = stream;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
 
-  const stopSpeaking = useCallback(() => {
-    clearSpeechWatchdog();
-    clearAutoListenTimer();
+      const ctx = new AudioCtx();
+      audioCtxRef.current = ctx;
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        if (!mountedRef.current || !audioCtxRef.current) return;
+        analyser.getByteFrequencyData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) sum += data[i];
+        const avg = sum / data.length / 180;
+        setAudioLevel(Math.min(1, avg));
+        meterRafRef.current = requestAnimationFrame(tick);
+      };
+      meterRafRef.current = requestAnimationFrame(tick);
+    } catch {
+      // Fallback: wave still animates smoothly without raw mic analyser
+    }
+  }, []);
+
+  const cancelSpeech = useCallback(() => {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       try {
         window.speechSynthesis.cancel();
       } catch {
-        // Ignore synthesis cancel errors
+        // ignore
       }
     }
-  }, [clearSpeechWatchdog, clearAutoListenTimer]);
+  }, []);
 
-  const startAudioVisualizer = useCallback(
-    async (forRecognition: BrowserSpeechRecognition) => {
-      if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
-      // Avoid concurrent getUserMedia on mobile iOS/Android where it can hijack the mic lock from SpeechRecognition
-      if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) return;
+  const stopListening = useCallback(() => {
+    if (recognitionRef.current) {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        if (!mountedRef.current || recognitionRef.current !== forRecognition) {
-          stream.getTracks().forEach((tr) => tr.stop());
-          return;
-        }
-        mediaStreamRef.current = stream;
-        const AudioCtx =
-          window.AudioContext ||
-          (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (!AudioCtx) return;
-
-        const ctx = new AudioCtx();
-        audioCtxRef.current = ctx;
-        const source = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
-        source.connect(analyser);
-
-        const data = new Uint8Array(analyser.frequencyBinCount);
-        const tick = () => {
-          if (!mountedRef.current || !mediaStreamRef.current) return;
-          analyser.getByteFrequencyData(data);
-          let sum = 0;
-          for (let i = 0; i < data.length; i++) sum += data[i];
-          const avg = sum / data.length;
-          const normalized = Math.min(1, avg / 70);
-          setAudioLevel(normalized);
-          rafRef.current = requestAnimationFrame(tick);
-        };
-        rafRef.current = requestAnimationFrame(tick);
+        recognitionRef.current.onend = null;
+        recognitionRef.current.stop();
       } catch {
-        // Visualizer is progressive enhancement; SpeechRecognition still works without it
+        // ignore
+      }
+      recognitionRef.current = null;
+    }
+    stopAudioMeter();
+  }, [stopAudioMeter]);
+
+  const speakText = useCallback(
+    (text: string) => {
+      if (
+        !voiceEnabledRef.current ||
+        typeof window === "undefined" ||
+        !("speechSynthesis" in window) ||
+        !text.trim()
+      ) {
+        setStatus("idle");
+        if (handsFreeRef.current && mountedRef.current && speechSupported) {
+          setTimeout(() => {
+            if (mountedRef.current && handsFreeRef.current) {
+              startListeningRef.current();
+            }
+          }, 420);
+        }
+        return;
+      }
+
+      cancelSpeech();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = lang === "es" ? "es-MX" : "en-US";
+      utterance.rate = 1.03;
+      utterance.pitch = 1.0;
+
+      const voices =
+        voicesRef.current.length > 0
+          ? voicesRef.current
+          : window.speechSynthesis.getVoices();
+      const best = pickBestVoice(voices, lang);
+      if (best) utterance.voice = best;
+
+      utterance.onstart = () => {
+        if (mountedRef.current) setStatus("speaking");
+      };
+      utterance.onend = () => {
+        if (!mountedRef.current) return;
+        setStatus("idle");
+        if (handsFreeRef.current && speechSupported) {
+          setTimeout(() => {
+            if (mountedRef.current && handsFreeRef.current) {
+              startListeningRef.current();
+            }
+          }, 360);
+        }
+      };
+      utterance.onerror = () => {
+        if (mountedRef.current) setStatus("idle");
+      };
+
+      setStatus("speaking");
+      try {
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        setStatus("idle");
       }
     },
-    []
+    [cancelSpeech, lang, speechSupported]
   );
 
-  // Forward ref for sendUserMessage so recognition & TTS callbacks can invoke it safely
-  const sendMessageRef = useRef<
-    (text: string, overrideConstraints?: VoiceAgentConstraints, skipNlu?: boolean) => Promise<void>
-  >(async () => {});
+  const sendMessage = useCallback(
+    async (rawText: string) => {
+      const text = rawText.trim();
+      if (!text) return;
+
+      cancelSpeech();
+      stopListening();
+      setMicError(null);
+      setLiveUserText(text);
+      setDraftInput("");
+      setStatus("thinking");
+
+      const userTurn: VoiceAgentTurn = {
+        id: `u-${Date.now()}`,
+        role: "user",
+        text,
+        timestamp: Date.now(),
+      };
+      const nextHistory = [...turns, userTurn].map((t) => ({
+        role: t.role,
+        text: t.text,
+      }));
+      setTurns((prev) => [...prev, userTurn]);
+
+      try {
+        const res = await fetch("/api/voice-agent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message: text,
+            history: nextHistory.slice(-10),
+            constraints,
+            currentPicks,
+            profile: profileContext,
+            lang,
+            kids: kidsMode,
+          }),
+        });
+
+        if (!res.ok) {
+          throw new Error("VOICE_AGENT_HTTP_ERROR");
+        }
+
+        const data = (await res.json()) as VoiceAgentResponse;
+        if (!mountedRef.current) return;
+
+        const assistantTurn: VoiceAgentTurn = {
+          id: `a-${Date.now()}`,
+          role: "assistant",
+          text: data.reply,
+          spokenText: data.spokenText,
+          timestamp: Date.now(),
+          recommendations: data.recommendations,
+          pitchReasons: data.pitchReasons,
+          action: data.action,
+          detectedMood: data.detectedMood,
+        };
+
+        setTurns((prev) => [...prev, assistantTurn]);
+        setConstraints(data.constraints);
+        if (data.recommendations.length > 0 || data.intent === "reset") {
+          setCurrentPicks(data.recommendations);
+          setPitchReasons(data.pitchReasons ?? {});
+        }
+        if (data.suggestedReplies?.length > 0) {
+          setSuggestedReplies(data.suggestedReplies.slice(0, 3));
+        }
+        setAssistantSubtitle(data.reply);
+        setLiveUserText("");
+
+        if (data.detectedMood) {
+          onChangeMood(data.detectedMood);
+        }
+
+        // Execute voice UI actions directly
+        if (data.action && data.action.type !== "none") {
+          if (data.action.type === "save_watchlist") {
+            if (!isInWatchlist(data.action.item)) {
+              onToggleWatchlist(data.action.item);
+            }
+          } else if (data.action.type === "play_trailer") {
+            const target = data.action.item;
+            speakText(data.spokenText || data.reply);
+            setTimeout(() => {
+              if (mountedRef.current) {
+                cancelSpeech();
+                stopListening();
+                onWatchTrailer(target);
+              }
+            }, 950);
+            return;
+          } else if (data.action.type === "open_detail") {
+            const target = data.action.item;
+            speakText(data.spokenText || data.reply);
+            setTimeout(() => {
+              if (mountedRef.current) {
+                cancelSpeech();
+                stopListening();
+                onOpenDetail(target);
+              }
+            }, 950);
+            return;
+          }
+        }
+
+        speakText(data.spokenText || data.reply);
+      } catch {
+        if (!mountedRef.current) return;
+        const fallback =
+          lang === "es"
+            ? "Tuve un pequeño corte de señal. ¿Me repites qué te provoca ver?"
+            : "I hit a brief snag. Could you repeat what you're in the mood for?";
+        setAssistantSubtitle(fallback);
+        setStatus("idle");
+      }
+    },
+    [
+      cancelSpeech,
+      constraints,
+      currentPicks,
+      isInWatchlist,
+      kidsMode,
+      lang,
+      onChangeMood,
+      onOpenDetail,
+      onToggleWatchlist,
+      onWatchTrailer,
+      profileContext,
+      speakText,
+      stopListening,
+      turns,
+    ]
+  );
+
+  useEffect(() => {
+    sendMessageRef.current = sendMessage;
+  }, [sendMessage]);
 
   const startListening = useCallback(() => {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
-      setMicNotice(t.voiceAgent.micUnsupported);
+      setShowKeyboard(true);
+      setMicError(
+        lang === "es"
+          ? "Tu navegador no soporta micrófono directo; puedes escribir abajo."
+          : "Your browser doesn't support live speech recognition; type below."
+      );
       return;
     }
 
-    setMicNotice(null);
-    clearActionTimer();
-    stopSpeaking();
-    stopListening(true);
+    // Barge-in: immediately interrupt Sigma if speaking
+    cancelSpeech();
+    stopListening();
+    setMicError(null);
+    setLiveUserText("");
 
     const recognition = new Ctor();
     recognition.lang = lang === "es" ? "es-MX" : "en-US";
@@ -386,63 +492,53 @@ export function VoiceAgentModal({
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
 
-    finalTranscriptRef.current = "";
-    latestTranscriptRef.current = "";
-    setInterimTranscript("");
+    let finalCaptured = "";
 
     recognition.onstart = () => {
-      if (!mountedRef.current || recognitionRef.current !== recognition) return;
-      setOrbStatus("listening");
-      void startAudioVisualizer(recognition);
+      if (!mountedRef.current) return;
+      setStatus("listening");
+      startAudioMeter();
     };
 
-    recognition.onresult = (event: BrowserSpeechRecognitionEvent) => {
-      if (!mountedRef.current || recognitionRef.current !== recognition) return;
-      let finalChunk = "";
-      let interimChunk = "";
+    recognition.onresult = (event) => {
+      if (!mountedRef.current) return;
+      let interim = "";
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const res = event.results[i];
-        const piece = res?.[0]?.transcript ?? "";
+        const transcript = res[0]?.transcript ?? "";
         if (res.isFinal) {
-          finalChunk += piece;
+          finalCaptured += transcript;
         } else {
-          interimChunk += piece;
+          interim += transcript;
         }
       }
-      if (finalChunk) {
-        finalTranscriptRef.current = `${finalTranscriptRef.current} ${finalChunk}`.trim();
-      }
-      const combined = `${finalTranscriptRef.current} ${interimChunk}`.trim();
-      latestTranscriptRef.current = combined;
-      setInterimTranscript(combined);
+      setLiveUserText((finalCaptured + interim).trim());
     };
 
-    recognition.onerror = (event: BrowserSpeechRecognitionErrorEvent) => {
-      if (!mountedRef.current || recognitionRef.current !== recognition) return;
+    recognition.onerror = (event) => {
+      if (!mountedRef.current) return;
+      stopAudioMeter();
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-        setMicNotice(t.voiceAgent.micDenied);
-      } else if (event.error === "no-speech") {
-        setMicNotice(t.voiceAgent.micNoSpeech);
+        setMicError(
+          lang === "es"
+            ? "Permite el acceso al micrófono o usa el teclado."
+            : "Allow microphone access or use the keyboard."
+        );
+        setHandsFree(false);
+        setShowKeyboard(true);
       }
-      setOrbStatus("idle");
-      stopAudioVisualizer();
+      setStatus("idle");
     };
 
     recognition.onend = () => {
-      if (!mountedRef.current || recognitionRef.current !== recognition) return;
+      if (!mountedRef.current) return;
       recognitionRef.current = null;
-      stopAudioVisualizer();
-
-      // Fallback to latest interim transcript if user stopped early or browser ended before marking isFinal
-      const captured = finalTranscriptRef.current.trim() || latestTranscriptRef.current.trim();
-      finalTranscriptRef.current = "";
-      latestTranscriptRef.current = "";
-      setInterimTranscript("");
-
-      if (captured.length > 0) {
-        void sendMessageRef.current(captured);
+      stopAudioMeter();
+      const committed = finalCaptured.trim();
+      if (committed.length > 0) {
+        void sendMessageRef.current(committed);
       } else {
-        setOrbStatus((prev) => (prev === "listening" ? "idle" : prev));
+        setStatus("idle");
       }
     };
 
@@ -450,997 +546,419 @@ export function VoiceAgentModal({
     try {
       recognition.start();
     } catch {
-      recognitionRef.current = null;
-      setOrbStatus("idle");
+      setStatus("idle");
     }
-  }, [lang, clearActionTimer, stopSpeaking, stopListening, startAudioVisualizer, stopAudioVisualizer, t.voiceAgent]);
-
-  const speakText = useCallback(
-    (text: string, allowAutoListenAfter = true, force = false) => {
-      if (
-        (!force && voiceMutedRef.current) ||
-        typeof window === "undefined" ||
-        !("speechSynthesis" in window) ||
-        !text.trim()
-      ) {
-        setOrbStatus("idle");
-        return;
-      }
-
-      stopSpeaking();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = lang === "es" ? "es-MX" : "en-US";
-      utterance.rate = lang === "es" ? 1.04 : 1.02;
-      utterance.pitch = 1.0;
-
-      const available =
-        voicesRef.current.length > 0
-          ? voicesRef.current
-          : window.speechSynthesis.getVoices();
-      const chosen = pickBestVoice(available, lang);
-      if (chosen) {
-        utterance.voice = chosen;
-        utterance.lang = chosen.lang;
-      }
-
-      let settled = false;
-      const finishSpeech = (triggerAutoListen: boolean) => {
-        if (settled) return;
-        settled = true;
-        clearSpeechWatchdog();
-        if (!mountedRef.current) return;
-        setOrbStatus("idle");
-        if (triggerAutoListen && allowAutoListenAfter && handsFreeRef.current && getSpeechRecognitionCtor()) {
-          autoListenTimerRef.current = window.setTimeout(() => {
-            if (mountedRef.current && handsFreeRef.current) {
-              startListening();
-            }
-          }, 600);
-        }
-      };
-
-      utterance.onstart = () => {
-        if (!mountedRef.current) return;
-        setOrbStatus("speaking");
-        // Watchdog protects against Chrome speechSynthesis bug where onend occasionally never fires
-        const estimatedMs = Math.max(8000, Math.min(28000, text.length * 110 + 4000));
-        speechWatchdogRef.current = window.setTimeout(() => {
-          finishSpeech(false);
-        }, estimatedMs);
-      };
-
-      utterance.onend = () => finishSpeech(true);
-      utterance.onerror = () => finishSpeech(false);
-
-      try {
-        window.speechSynthesis.speak(utterance);
-      } catch {
-        finishSpeech(false);
-      }
-    },
-    [lang, stopSpeaking, clearSpeechWatchdog, startListening]
-  );
-
-  const sendUserMessage = useCallback(
-    async (
-      rawText: string,
-      overrideConstraints?: VoiceAgentConstraints,
-      skipNlu = false
-    ) => {
-      const cleaned = rawText.trim();
-      if (!cleaned) return;
-
-      clearActionTimer();
-      stopListening(true);
-      stopSpeaking();
-      setMicNotice(null);
-      setInputText("");
-      setOrbStatus("thinking");
-
-      // Cancel any in-flight request so overlapping turns can never resolve out of order
-      if (fetchAbortRef.current) {
-        fetchAbortRef.current.abort();
-      }
-      const controller = new AbortController();
-      fetchAbortRef.current = controller;
-      const reqId = ++requestSeqRef.current;
-
-      const userTurn: VoiceAgentTurn = {
-        id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        role: "user",
-        text: cleaned,
-        timestamp: Date.now(),
-      };
-      setTurns((prev) => [...prev, userTurn]);
-
-      try {
-        const res = await fetch("/api/voice-agent", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({
-            message: cleaned,
-            history: turnsRef.current.slice(-8).map((item) => ({
-              role: item.role,
-              text: item.text,
-            })),
-            constraints: overrideConstraints ?? constraintsRef.current,
-            currentPicks: currentPicksRef.current,
-            profile: profileContext,
-            lang,
-            kids: kidsMode,
-            skipNlu,
-          }),
-        });
-
-        if (!mountedRef.current || reqId !== requestSeqRef.current) return;
-
-        if (!res.ok) {
-          throw new Error("Voice agent request failed");
-        }
-
-        const data = (await res.json()) as VoiceAgentResponse;
-        if (!mountedRef.current || reqId !== requestSeqRef.current) return;
-
-        setConstraints(data.constraints);
-        if (data.intent === "reset") {
-          setCurrentPicks([]);
-          setDetectedMoodOffer(null);
-          setMoodSynced(false);
-        } else if (data.recommendations.length > 0) {
-          setCurrentPicks(data.recommendations);
-        }
-
-        if (data.suggestedReplies.length > 0) {
-          setSuggestedReplies(data.suggestedReplies);
-        }
-
-        if (data.detectedMood && data.detectedMood !== profile.mood) {
-          setDetectedMoodOffer(data.detectedMood);
-          setMoodSynced(false);
-        }
-
-        const assistantTurn: VoiceAgentTurn = {
-          id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          role: "assistant",
-          text: data.reply,
-          spokenText: data.spokenText,
-          timestamp: Date.now(),
-          recommendations:
-            data.intent === "recommend" ||
-            data.intent === "refine" ||
-            data.intent === "another"
-              ? data.recommendations
-              : undefined,
-          pitchReasons: data.pitchReasons,
-          action: data.action,
-          detectedMood: data.detectedMood,
-        };
-        setTurns((prev) => [...prev, assistantTurn]);
-
-        // Execute voice-triggered UI actions cleanly
-        if (data.action.type === "save_watchlist") {
-          if (!isInWatchlist(data.action.item)) {
-            onToggleWatchlist(data.action.item);
-          }
-          speakText(data.spokenText, true);
-        } else if (data.action.type === "play_trailer") {
-          const item = data.action.item;
-          speakText(data.spokenText, false);
-          actionTimerRef.current = window.setTimeout(() => {
-            if (!mountedRef.current) return;
-            stopSpeaking();
-            onClose();
-            onWatchTrailer(item);
-          }, 950);
-        } else if (data.action.type === "open_detail") {
-          const item = data.action.item;
-          speakText(data.spokenText, false);
-          actionTimerRef.current = window.setTimeout(() => {
-            if (!mountedRef.current) return;
-            stopSpeaking();
-            onClose();
-            onOpenDetail(item);
-          }, 1100);
-        } else {
-          speakText(data.spokenText, true);
-        }
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        if (!mountedRef.current || reqId !== requestSeqRef.current) return;
-        const fallback =
-          lang === "es"
-            ? "Tuve un pequeño corte al consultar el catálogo. ¿Puedes repetirme qué te provoca ver?"
-            : "I hit a quick snag querying the catalog. Could you tell me again what you're in the mood for?";
-        setTurns((prev) => [
-          ...prev,
-          {
-            id: `err-${Date.now()}`,
-            role: "assistant",
-            text: fallback,
-            spokenText: fallback,
-            timestamp: Date.now(),
-          },
-        ]);
-        setOrbStatus("idle");
-      }
-    },
-    [
-      clearActionTimer,
-      stopListening,
-      stopSpeaking,
-      profileContext,
-      lang,
-      kidsMode,
-      profile.mood,
-      isInWatchlist,
-      onToggleWatchlist,
-      speakText,
-      onClose,
-      onWatchTrailer,
-      onOpenDetail,
-    ]
-  );
+  }, [cancelSpeech, lang, startAudioMeter, stopAudioMeter, stopListening]);
 
   useEffect(() => {
-    sendMessageRef.current = sendUserMessage;
-  }, [sendUserMessage]);
+    startListeningRef.current = startListening;
+  }, [startListening]);
 
-  // Load TTS voices & lock body scroll + Escape key
+  // Load voices + auto-start listening on open when hands-free is on
   useEffect(() => {
     mountedRef.current = true;
-    document.body.style.overflow = "hidden";
-
-    const loadVoices = () => {
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        voicesRef.current = window.speechSynthesis.getVoices();
-      }
-    };
-    loadVoices();
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.addEventListener("voiceschanged", loadVoices);
+      const loadVoices = () => {
+        voicesRef.current = window.speechSynthesis.getVoices();
+      };
+      loadVoices();
+      window.speechSynthesis.addEventListener?.("voiceschanged", loadVoices);
     }
+
+    const autoStartTimer = setTimeout(() => {
+      if (mountedRef.current && handsFreeRef.current && speechSupported) {
+        startListeningRef.current();
+      }
+    }, 450);
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        clearActionTimer();
-        stopListening(true);
-        stopSpeaking();
+        cancelSpeech();
+        stopListening();
         onClose();
       }
     };
     window.addEventListener("keydown", onKeyDown);
 
-    // Speak warm initial greeting shortly after open
-    const greetTimer = window.setTimeout(() => {
-      if (mountedRef.current && !voiceMutedRef.current) {
-        speakText(initialGreeting.spokenText, false);
-      }
-    }, 300);
-
     return () => {
       mountedRef.current = false;
-      window.clearTimeout(greetTimer);
-      clearActionTimer();
-      clearSpeechWatchdog();
-      if (fetchAbortRef.current) {
-        fetchAbortRef.current.abort();
-      }
-      document.body.style.overflow = "";
+      clearTimeout(autoStartTimer);
       window.removeEventListener("keydown", onKeyDown);
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.removeEventListener("voiceschanged", loadVoices);
-      }
-      stopListening(true);
-      stopSpeaking();
+      cancelSpeech();
+      stopListening();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [cancelSpeech, onClose, speechSupported, stopListening]);
 
-  // Auto-scroll conversation feed on new turn
-  useEffect(() => {
-    const el = chatScrollRef.current;
-    if (el) {
-      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-    }
-  }, [turns, orbStatus, interimTranscript]);
-
-  const handleOrbClick = () => {
-    if (orbStatus === "speaking") {
-      // Barge-in: interrupt agent and start listening immediately
-      stopSpeaking();
-      startListening();
+  const handleWaveOrMicTap = () => {
+    if (status === "listening") {
+      stopListening();
+      setStatus("idle");
       return;
     }
-    if (orbStatus === "listening") {
-      stopListening(false);
-      return;
-    }
-    if (orbStatus === "thinking") return;
+    // If speaking or idle, tap triggers immediate barge-in & listening
     startListening();
   };
 
   const handleReset = () => {
-    clearActionTimer();
-    if (fetchAbortRef.current) {
-      fetchAbortRef.current.abort();
-    }
-    requestSeqRef.current += 1;
-    stopListening(true);
-    stopSpeaking();
-    const freshGreeting = buildInitialGreeting(profileContext, lang);
+    cancelSpeech();
+    stopListening();
+    setTurns([]);
     setConstraints(createInitialConstraints(null));
     setCurrentPicks([]);
-    setDetectedMoodOffer(null);
-    setMoodSynced(false);
-    setSuggestedReplies(freshGreeting.suggestedReplies);
-    setTurns([
-      {
-        id: `greeting-${Date.now()}`,
-        role: "assistant",
-        text: freshGreeting.reply,
-        spokenText: freshGreeting.spokenText,
-        timestamp: Date.now(),
-      },
-    ]);
-    setOrbStatus("idle");
-    if (!voiceMutedRef.current) {
-      speakText(freshGreeting.spokenText, false);
-    }
+    setPitchReasons({});
+    setAssistantSubtitle("");
+    setLiveUserText("");
+    setMicError(null);
+    setStatus("idle");
   };
 
-  const handleRemoveChip = (chip: VoiceConstraintChip) => {
-    const updated = removeConstraintChip(constraints, chip);
-    setConstraints(updated);
-    const msg =
-      lang === "es"
-        ? `Quité el filtro: ${chip.label}`
-        : `Removed filter: ${chip.label}`;
-    // Pass skipNlu=true so the removed chip's label is never re-parsed back into constraints
-    void sendUserMessage(msg, updated, true);
+  const handleSubmitText = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draftInput.trim() || status === "thinking") return;
+    void sendMessage(draftInput);
   };
 
-  const activeChips = useMemo(
-    () => buildConstraintChips(constraints, lang),
-    [constraints, lang]
-  );
+  const isImmersiveIntro =
+    turns.length === 0 && !assistantSubtitle && currentPicks.length === 0;
 
-  const statusText =
-    orbStatus === "listening"
-      ? t.voiceAgent.statusListening
-      : orbStatus === "thinking"
-        ? t.voiceAgent.statusThinking
-        : orbStatus === "speaking"
-          ? t.voiceAgent.statusSpeaking
-          : t.voiceAgent.statusIdle;
-
-  const orbScale =
-    orbStatus === "listening"
-      ? 1 + audioLevel * 0.28
-      : orbStatus === "speaking"
-        ? 1.07
-        : 1;
-
-  const offeredMoodDef = detectedMoodOffer ? getMoodById(detectedMoodOffer) : null;
-  const hasUserMessaged = useMemo(
-    () => turns.some((turn) => turn.role === "user"),
-    [turns]
-  );
+  const statusLabel =
+    status === "listening"
+      ? lang === "es"
+        ? "Escuchando..."
+        : "Listening..."
+      : status === "thinking"
+        ? lang === "es"
+          ? "Buscando en el catálogo..."
+          : "Thinking..."
+        : status === "speaking"
+          ? lang === "es"
+            ? "Toca la onda para interrumpir"
+            : "Tap the wave to interrupt"
+          : lang === "es"
+            ? "Toca la onda para hablar"
+            : "Tap the wave to speak";
 
   return (
     <div
-      onClick={() => {
-        clearActionTimer();
-        stopListening(true);
-        stopSpeaking();
-        onClose();
-      }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-2 backdrop-blur-md sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label={lang === "es" ? "Agente de voz Sigma" : "Sigma Voice Agent"}
+      className="fixed inset-0 z-50 flex flex-col justify-between overflow-y-auto bg-black text-white"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={t.voiceAgent.title}
-        onClick={(e) => e.stopPropagation()}
-        className="relative flex h-[92vh] max-h-[820px] w-full max-w-5xl flex-col overflow-hidden rounded-3xl bg-[#0c0c14] shadow-[0_32px_100px_rgba(0,0,0,0.92)] ring-1 ring-[#f5c518]/35"
-      >
-        {/* Top Ambient Gold Glow */}
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-44 bg-[radial-gradient(ellipse_75%_80%_at_50%_0%,rgba(245,197,24,0.16),transparent_72%)]" />
+      {/* Ultra-minimal top bar */}
+      <header className="relative z-20 flex items-center justify-between px-5 py-4 sm:px-8 sm:py-6">
+        <div className="flex items-center gap-2 text-xs tracking-wide text-white/35">
+          <span
+            className={`h-2 w-2 rounded-full transition-colors ${
+              status === "listening"
+                ? "bg-emerald-400 shadow-[0_0_10px_#34d399]"
+                : status === "speaking"
+                  ? "bg-cyan-400 shadow-[0_0_10px_#22d3ee]"
+                  : status === "thinking"
+                    ? "bg-amber-400 shadow-[0_0_10px_#fbbf24]"
+                    : "bg-white/25"
+            }`}
+          />
+          <span className="font-medium text-white/50">Sigma</span>
+        </div>
 
-        {/* Header */}
-        <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-[#f5c518] text-[#09090d] shadow-[0_0_24px_rgba(245,197,24,0.45)]">
-              <AudioLines className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-extrabold tracking-tight text-white sm:text-base">
-                  {t.voiceAgent.title}
-                </span>
-                <span className="hidden rounded-full bg-[#f5c518]/15 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-[#f5c518] ring-1 ring-[#f5c518]/35 sm:inline">
-                  {t.voiceAgent.badge}
-                </span>
-              </div>
-              <p className="hidden text-xs text-white/55 sm:block">
-                {t.voiceAgent.subtitle}
-              </p>
-            </div>
-          </div>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setHandsFree((prev) => !prev);
+            }}
+            title={lang === "es" ? "Manos libres continuo" : "Continuous hands-free"}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium transition ${
+              handsFree
+                ? "bg-white/10 text-emerald-300"
+                : "text-white/40 hover:bg-white/[0.06] hover:text-white/75"
+            }`}
+          >
+            <Radio className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">
+              {lang === "es" ? "Manos libres" : "Hands-free"}
+            </span>
+          </button>
 
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            {/* Hands-free Toggle */}
-            {micSupported && (
-              <button
-                type="button"
-                onClick={() =>
-                  setHandsFree((prev) => {
-                    const nextVal = !prev;
-                    if (!nextVal) clearAutoListenTimer();
-                    return nextVal;
-                  })
-                }
-                title={handsFree ? t.voiceAgent.handsFreeOn : t.voiceAgent.handsFreeOff}
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-bold transition ${
-                  handsFree
-                    ? "bg-emerald-400/18 text-emerald-300 ring-1 ring-emerald-400/40"
-                    : "bg-white/8 text-white/65 ring-1 ring-white/12 hover:bg-white/15"
-                }`}
-              >
-                <Radio className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">
-                  {handsFree ? t.voiceAgent.handsFreeOn : t.voiceAgent.handsFreeOff}
-                </span>
-              </button>
-            )}
+          <button
+            type="button"
+            onClick={() => {
+              const next = !voiceEnabled;
+              setVoiceEnabled(next);
+              if (!next) cancelSpeech();
+            }}
+            title={voiceEnabled ? "Mute voice" : "Unmute voice"}
+            aria-label={voiceEnabled ? "Mute voice" : "Unmute voice"}
+            className="rounded-full p-2 text-white/45 transition hover:bg-white/[0.06] hover:text-white"
+          >
+            {voiceEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+          </button>
 
-            {/* Voice TTS Mute Toggle */}
-            <button
-              type="button"
-              onClick={() => {
-                setVoiceMuted((prev) => {
-                  const nextMuted = !prev;
-                  if (nextMuted) {
-                    stopSpeaking();
-                    setOrbStatus((cur) => (cur === "speaking" ? "idle" : cur));
-                  }
-                  return nextMuted;
-                });
-              }}
-              aria-label={voiceMuted ? t.voiceAgent.voiceOff : t.voiceAgent.voiceOn}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-bold transition ${
-                voiceMuted
-                  ? "bg-white/8 text-white/55 ring-1 ring-white/12 hover:text-white"
-                  : "bg-[#f5c518]/18 text-[#f5c518] ring-1 ring-[#f5c518]/35"
-              }`}
-            >
-              {voiceMuted ? (
-                <VolumeX className="h-3.5 w-3.5" />
-              ) : (
-                <Volume2 className="h-3.5 w-3.5" />
-              )}
-              <span className="hidden sm:inline">
-                {voiceMuted ? t.voiceAgent.voiceOff : t.voiceAgent.voiceOn}
-              </span>
-            </button>
-
-            {/* Reset Chat */}
+          {!isImmersiveIntro && (
             <button
               type="button"
               onClick={handleReset}
-              title={t.voiceAgent.resetChat}
-              aria-label={t.voiceAgent.resetChat}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/8 text-white/75 ring-1 ring-white/12 transition hover:bg-white/16 hover:text-white"
+              title={lang === "es" ? "Nueva conversación" : "New conversation"}
+              aria-label={lang === "es" ? "Nueva conversación" : "New conversation"}
+              className="rounded-full p-2 text-white/45 transition hover:bg-white/[0.06] hover:text-white"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <RotateCcw className="h-4 w-4" />
             </button>
+          )}
 
-            {/* Close */}
-            <button
-              type="button"
-              onClick={() => {
-                clearActionTimer();
-                stopListening(true);
-                stopSpeaking();
-                onClose();
-              }}
-              aria-label={t.modal.close}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white ring-1 ring-white/15 transition hover:bg-[#f5c518] hover:text-[#09090d]"
-            >
-              <X className="h-4 w-4" />
-            </button>
+          <button
+            type="button"
+            onClick={() => {
+              cancelSpeech();
+              stopListening();
+              onClose();
+            }}
+            aria-label={lang === "es" ? "Cerrar" : "Close"}
+            className="rounded-full p-2 text-white/50 transition hover:bg-white/[0.08] hover:text-white"
+          >
+            <X className="h-5 w-5 stroke-[1.6]" />
+          </button>
+        </div>
+      </header>
+
+      {/* Main Immersive Stage */}
+      <main className="relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col items-center justify-center px-4 pb-6 sm:px-8">
+        {/* Greeting (pure video aesthetic when opening) */}
+        {isImmersiveIntro ? (
+          <div className="mb-2 text-center transition-all duration-500">
+            <p className="text-[28px] font-light leading-tight tracking-tight text-white/45 sm:text-[42px]">
+              {lang === "es" ? `Hola ${firstName},` : `Hey ${firstName},`}
+            </p>
+            <h2 className="mt-1 text-[28px] font-light leading-tight tracking-tight text-white sm:text-[42px]">
+              {lang === "es" ? "¿En qué puedo ayudarte?" : "How can I help you?"}
+            </h2>
           </div>
+        ) : null}
+
+        {/* Luminous Particle Wave (shifts smoothly to compact mode when showing results) */}
+        <div
+          className={`w-full max-w-3xl transition-all duration-700 ${
+            isImmersiveIntro ? "my-2" : "mb-4 mt-0"
+          }`}
+        >
+          <ParticleVoiceWave
+            status={status}
+            audioLevel={audioLevel}
+            compact={!isImmersiveIntro}
+            onClick={handleWaveOrMicTap}
+            ariaLabel={statusLabel}
+          />
         </div>
 
-        {/* Main Body: Left Orb Console (top on mobile) + Right Dynamic Conversation Feed */}
-        <div className="relative z-10 flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-12">
-          {/* Voice Orb & Live Vibe Panel */}
-          <div
-            className={`flex flex-shrink-0 flex-col items-center justify-between border-b border-white/10 bg-[#090910]/70 transition-all lg:col-span-4 lg:border-b-0 lg:border-r lg:px-6 lg:py-7 ${
-              hasUserMessaged ? "px-3.5 py-2.5" : "px-4 py-4"
-            }`}
-          >
-            <div
-              className={`flex w-full items-center ${
-                hasUserMessaged
-                  ? "flex-row gap-3 text-left lg:flex-col lg:gap-0 lg:text-center"
-                  : "flex-col text-center"
-              }`}
-            >
-              {/* Interactive Reactive Voice Orb */}
-              <div
-                className={`relative flex flex-shrink-0 items-center justify-center transition-all ${
-                  hasUserMessaged
-                    ? "h-14 w-14 lg:h-44 lg:w-44"
-                    : "h-32 w-32 sm:h-40 sm:w-40 lg:h-44 lg:w-44"
-                }`}
-              >
-                {/* Outer reactive aura rings */}
-                <span
-                  style={{ transform: `scale(${orbScale * 1.18})` }}
-                  className={`pointer-events-none absolute inset-0 rounded-full transition-transform duration-150 ${
-                    orbStatus === "listening"
-                      ? "bg-[#f5c518]/20 ring-2 ring-[#f5c518]/45"
-                      : orbStatus === "speaking"
-                        ? "animate-pulse bg-[#f5c518]/18 ring-2 ring-[#f5c518]/40"
-                        : orbStatus === "thinking"
-                          ? "animate-spin border-2 border-dashed border-[#f5c518]/50 bg-[#f5c518]/8"
-                          : "bg-[#f5c518]/8 ring-1 ring-[#f5c518]/20"
-                  }`}
-                />
-                <span
-                  style={{ transform: `scale(${orbScale})` }}
-                  className={`pointer-events-none absolute rounded-full transition-transform duration-150 ${
-                    hasUserMessaged ? "inset-1.5 lg:inset-3" : "inset-3"
-                  } ${
-                    orbStatus === "listening"
-                      ? "bg-[#f5c518]/25 blur-md"
-                      : orbStatus === "speaking"
-                        ? "bg-[#f5c518]/22 blur-md"
-                        : "bg-[#f5c518]/10 blur-sm"
-                  }`}
-                />
+        {/* Live Transcript / Assistant Subtitle */}
+        <div className="mx-auto min-h-[48px] max-w-2xl text-center">
+          {liveUserText ? (
+            <p className="text-base font-light italic text-white/75 sm:text-xl">
+              “{liveUserText}”
+            </p>
+          ) : assistantSubtitle ? (
+            <p className="text-base font-light leading-relaxed text-white/90 sm:text-xl">
+              {assistantSubtitle}
+            </p>
+          ) : (
+            <p className="text-xs font-normal tracking-wide text-white/32">{statusLabel}</p>
+          )}
+          {micError && (
+            <p className="mt-2 text-xs text-amber-300/85">{micError}</p>
+          )}
+        </div>
 
-                {/* Core Interactive Button */}
-                <button
-                  type="button"
-                  onClick={handleOrbClick}
-                  disabled={orbStatus === "thinking"}
-                  aria-label={statusText}
-                  className={`relative z-10 flex flex-col items-center justify-center rounded-full shadow-[0_0_45px_rgba(245,197,24,0.45)] transition-all active:scale-95 ${
-                    hasUserMessaged
-                      ? "h-11 w-11 lg:h-28 lg:w-28"
-                      : "h-24 w-24 sm:h-28 sm:w-28"
-                  } ${
-                    orbStatus === "listening"
-                      ? "bg-gradient-to-br from-[#ffe066] via-[#f5c518] to-[#f97316] text-[#09090d]"
-                      : orbStatus === "speaking"
-                        ? "bg-gradient-to-br from-[#f5c518] to-[#eab308] text-[#09090d]"
-                        : orbStatus === "thinking"
-                          ? "bg-[#1a1a28] text-[#f5c518] ring-2 ring-[#f5c518]/60"
-                          : "bg-gradient-to-br from-[#f5c518] to-[#d9a404] text-[#09090d] hover:scale-105"
-                  }`}
+        {/* Floating Minimalist Movie Cards */}
+        {currentPicks.length > 0 && (
+          <div className="mt-6 grid w-full max-w-4xl grid-cols-1 gap-3 sm:grid-cols-3">
+            {currentPicks.slice(0, 3).map((item, idx) => {
+              const key = `${item.mediaType}:${item.id}`;
+              const saved = isInWatchlist(item);
+              const reason = pitchReasons[key];
+              return (
+                <div
+                  key={key}
+                  className="group relative flex flex-row gap-3 overflow-hidden rounded-2xl border border-white/[0.1] bg-white/[0.04] p-3 backdrop-blur-xl transition hover:border-white/25 hover:bg-white/[0.07] sm:flex-col"
                 >
-                  {orbStatus === "thinking" ? (
-                    <Loader2
-                      className={`animate-spin ${
-                        hasUserMessaged ? "h-5 w-5 lg:h-9 lg:w-9" : "h-9 w-9"
-                      }`}
-                    />
-                  ) : orbStatus === "speaking" || orbStatus === "listening" ? (
-                    <div
-                      className={`flex h-9 items-center gap-1.5 ${
-                        hasUserMessaged ? "scale-75 lg:scale-100" : ""
-                      }`}
-                    >
-                      {[0, 1, 2, 3, 4].map((bar) => (
-                        <span
-                          key={bar}
-                          style={{
-                            animationDelay: `${bar * 120}ms`,
-                            height:
-                              orbStatus === "listening"
-                                ? `${Math.round(14 + Math.max(0.25, audioLevel) * (bar === 2 ? 26 : 18))}px`
-                                : `${bar === 2 ? 32 : bar === 1 || bar === 3 ? 24 : 16}px`,
-                          }}
-                          className={`w-1.5 rounded-full bg-[#09090d] ${
-                            orbStatus === "speaking" || audioLevel < 0.08
-                              ? "animate-voice-wave"
-                              : "transition-all duration-75"
-                          }`}
-                        />
-                      ))}
-                    </div>
-                  ) : micSupported ? (
-                    <Mic
-                      className={`stroke-[2.3] ${
-                        hasUserMessaged ? "h-5 w-5 lg:h-9 lg:w-9" : "h-9 w-9"
-                      }`}
-                    />
-                  ) : (
-                    <MicOff
-                      className={`stroke-[2.2] ${
-                        hasUserMessaged ? "h-5 w-5 lg:h-8 lg:w-8" : "h-8 w-8"
-                      }`}
-                    />
-                  )}
-                </button>
-              </div>
-
-              {/* Status + Live Interim Transcript */}
-              <div className={hasUserMessaged ? "min-w-0 flex-1 lg:w-full lg:flex-none" : "w-full"}>
-                <p
-                  className={`font-bold text-[#f5c518] ${
-                    hasUserMessaged
-                      ? "truncate text-xs lg:mt-3 lg:whitespace-normal lg:text-sm"
-                      : "mt-3 text-xs sm:text-sm"
-                  }`}
-                >
-                  {statusText}
-                </p>
-
-                {interimTranscript && (
-                  <div
-                    className={`w-full bg-white/8 italic text-white/90 ring-1 ring-[#f5c518]/35 ${
-                      hasUserMessaged
-                        ? "mt-1 truncate rounded-xl px-2.5 py-1 text-[11px] lg:mt-2 lg:whitespace-normal lg:rounded-2xl lg:px-3.5 lg:py-2 lg:text-xs"
-                        : "mt-2 rounded-2xl px-3.5 py-2 text-xs"
-                    }`}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      cancelSpeech();
+                      stopListening();
+                      onOpenDetail(item);
+                    }}
+                    className="relative h-28 w-20 shrink-0 overflow-hidden rounded-xl bg-white/5 sm:h-44 sm:w-full"
                   >
-                    “{interimTranscript}”
-                  </div>
-                )}
-
-                {micNotice && (
-                  <p className="mt-1.5 rounded-xl bg-amber-500/12 px-2.5 py-1 text-[11px] font-medium text-amber-200 ring-1 ring-amber-400/25 lg:mt-2 lg:px-3 lg:py-1.5">
-                    {micNotice}
-                  </p>
-                )}
-
-                {!micSupported && !micNotice && (
-                  <p
-                    className={`text-[11px] leading-relaxed text-white/55 ${
-                      hasUserMessaged ? "mt-0.5 line-clamp-1 lg:mt-2 lg:line-clamp-none" : "mt-2"
-                    }`}
-                  >
-                    {t.voiceAgent.micUnsupported}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* Active Vibe & Filter Chips + Mood Sync */}
-            {(offeredMoodDef || activeChips.length > 0) && (
-              <div
-                className={`w-full lg:mt-6 lg:space-y-2.5 ${
-                  hasUserMessaged ? "mt-2 space-y-1.5" : "mt-3 space-y-2.5"
-                }`}
-              >
-                {offeredMoodDef && detectedMoodOffer && (
-                  <div
-                    className={`flex items-center justify-between gap-2 rounded-2xl bg-[#f5c518]/12 px-3 ring-1 ring-[#f5c518]/30 ${
-                      hasUserMessaged ? "py-1.5 lg:py-2" : "py-2"
-                    }`}
-                  >
-                    <span className="truncate text-[11px] font-bold text-[#f5c518]">
-                      {moodSynced
-                        ? `✓ ${t.voiceAgent.moodSynced}`
-                        : `${t.voiceAgent.syncMoodPrefix} ${offeredMoodDef.emoji} ${
-                            lang === "es" ? offeredMoodDef.labelEs : offeredMoodDef.labelEn
-                          }`}
+                    <img
+                      src={item.posterUrl}
+                      alt={item.title}
+                      className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                    />
+                    <span className="absolute left-2 top-2 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-white/90 backdrop-blur-md">
+                      #{idx + 1}
                     </span>
-                    {!moodSynced && (
+                    <span className="absolute right-2 top-2 inline-flex items-center gap-0.5 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-[#f5c518] backdrop-blur-md">
+                      <Star className="h-2.5 w-2.5 fill-[#f5c518]" />
+                      {item.rating.toFixed(1)}
+                    </span>
+                  </button>
+
+                  <div className="flex min-w-0 flex-1 flex-col justify-between">
+                    <div>
+                      <h3 className="truncate text-sm font-medium text-white">
+                        {item.title}
+                      </h3>
+                      <p className="mt-0.5 text-[11px] text-white/45">
+                        {item.releaseYear} · {item.mediaType === "tv" ? "TV" : lang === "es" ? "Película" : "Movie"}
+                      </p>
+                      {reason && (
+                        <p className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-white/60">
+                          {reason}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="mt-3 flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => {
-                          onChangeMood(detectedMoodOffer);
-                          setMoodSynced(true);
+                          cancelSpeech();
+                          stopListening();
+                          onWatchTrailer(item);
                         }}
-                        className="flex-shrink-0 rounded-full bg-[#f5c518] px-2.5 py-1 text-[10px] font-black text-[#09090d] transition hover:bg-[#ffcf2e]"
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-white/12 px-2.5 py-1.5 text-[11px] font-medium text-white transition hover:bg-white/20"
                       >
-                        OK
+                        <Play className="h-3 w-3 fill-white" />
+                        <span>{lang === "es" ? "Tráiler" : "Trailer"}</span>
                       </button>
-                    )}
-                  </div>
-                )}
 
-                {activeChips.length > 0 && (
-                  <div className="space-y-1.5">
-                    <p
-                      className={`text-[10px] font-extrabold uppercase tracking-wider text-white/45 ${
-                        hasUserMessaged ? "hidden lg:block" : ""
-                      }`}
-                    >
-                      {t.voiceAgent.activeVibe}
-                    </p>
-                    <div
-                      className={`flex gap-1.5 ${
-                        hasUserMessaged
-                          ? "no-scrollbar flex-nowrap overflow-x-auto pb-0.5 lg:flex-wrap lg:overflow-visible lg:pb-0"
-                          : "flex-wrap"
-                      }`}
-                    >
-                      {activeChips.map((chip, idx) => (
-                        <button
-                          key={`${chip.key}-${chip.value ?? idx}`}
-                          type="button"
-                          disabled={orbStatus === "thinking"}
-                          onClick={() => handleRemoveChip(chip)}
-                          title={t.voiceAgent.clearFilter}
-                          className="group inline-flex flex-shrink-0 items-center gap-1 rounded-full bg-white/8 px-2.5 py-1 text-[11px] font-bold text-white/85 ring-1 ring-white/12 transition hover:bg-red-500/20 hover:text-red-200 hover:ring-red-400/35 disabled:opacity-45"
-                        >
-                          <span>{chip.label}</span>
-                          <X className="h-3 w-3 opacity-60 group-hover:opacity-100" />
-                        </button>
-                      ))}
+                      <button
+                        type="button"
+                        onClick={() => onToggleWatchlist(item)}
+                        aria-label={saved ? "Saved" : "Save"}
+                        className={`inline-flex items-center justify-center rounded-lg border px-2.5 py-1.5 text-[11px] transition ${
+                          saved
+                            ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-300"
+                            : "border-white/12 bg-white/[0.04] text-white/75 hover:border-white/25 hover:text-white"
+                        }`}
+                      >
+                        {saved ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          cancelSpeech();
+                          stopListening();
+                          onOpenDetail(item);
+                        }}
+                        aria-label={lang === "es" ? "Detalles" : "Details"}
+                        className="inline-flex items-center justify-center rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1.5 text-white/70 transition hover:border-white/25 hover:text-white"
+                      >
+                        <Info className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
-                )}
-              </div>
-            )}
+                </div>
+              );
+            })}
           </div>
+        )}
+      </main>
 
-          {/* Conversation Stream & Interactive Movie Picks */}
-          <div className="flex min-h-0 flex-1 flex-col lg:col-span-8">
-            <div
-              ref={chatScrollRef}
-              className="flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6"
-            >
-              {turns.map((turn) => (
-                <div
-                  key={turn.id}
-                  className={`flex flex-col ${
-                    turn.role === "user" ? "items-end" : "items-start"
-                  }`}
-                >
-                  <div
-                    className={`max-w-[92%] rounded-2xl px-4 py-3 text-sm leading-relaxed sm:max-w-[86%] ${
-                      turn.role === "user"
-                        ? "rounded-br-sm bg-[#f5c518] font-semibold text-[#09090d] shadow-md shadow-[#f5c518]/20"
-                        : "rounded-bl-sm bg-white/8 text-white/90 ring-1 ring-white/10"
-                    }`}
-                  >
-                    <p>{renderFormattedText(turn.text)}</p>
-                    {turn.role === "assistant" && turn.spokenText && (
-                      <div className="mt-2 flex items-center justify-end">
-                        <button
-                          type="button"
-                          onClick={() => speakText(turn.spokenText!, false, true)}
-                          className="inline-flex items-center gap-1 text-[10px] font-bold text-white/45 transition hover:text-[#f5c518]"
-                        >
-                          <Volume2 className="h-3 w-3" />
-                          <span>{t.voiceAgent.replayVoice}</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Inline Rich Movie Recommendation Cards */}
-                  {turn.recommendations && turn.recommendations.length > 0 && (
-                    <div className="mt-3 w-full space-y-2.5">
-                      {turn.recommendations.map((item, idx) => {
-                        const key = `${item.mediaType}-${item.id}`;
-                        const saved = isInWatchlist(item);
-                        const isHero = idx === 0;
-                        const pitch = turn.pitchReasons?.[key];
-
-                        return (
-                          <div
-                            key={key}
-                            className={`overflow-hidden rounded-2xl transition ${
-                              isHero
-                                ? "bg-gradient-to-br from-[#191928] to-[#11111c] ring-1 ring-[#f5c518]/45 shadow-[0_14px_38px_rgba(0,0,0,0.65)]"
-                                : "bg-white/5 ring-1 ring-white/10 hover:bg-white/8"
-                            }`}
-                          >
-                            <div className="flex gap-3 p-3 sm:gap-4 sm:p-3.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  clearActionTimer();
-                                  stopListening(true);
-                                  stopSpeaking();
-                                  onClose();
-                                  onOpenDetail(item);
-                                }}
-                                className="relative flex-shrink-0 overflow-hidden rounded-xl ring-1 ring-white/15"
-                              >
-                                <img
-                                  src={item.posterUrl}
-                                  alt={item.title}
-                                  className={`object-cover transition hover:scale-105 ${
-                                    isHero
-                                      ? "h-32 w-22 sm:h-36 sm:w-24"
-                                      : "h-24 w-16 sm:h-26 sm:w-18"
-                                  }`}
-                                />
-                                <span className="absolute left-1.5 top-1.5 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-black text-[#f5c518]">
-                                  #{idx + 1}
-                                </span>
-                              </button>
-
-                              <div className="flex min-w-0 flex-1 flex-col justify-between">
-                                <div>
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    {isHero ? (
-                                      <span className="imdb-badge inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] uppercase">
-                                        <Sparkles className="h-3 w-3" />
-                                        <span>{t.voiceAgent.topPickBadge}</span>
-                                      </span>
-                                    ) : (
-                                      <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold text-white/65">
-                                        {t.voiceAgent.altPickBadge} #{idx + 1}
-                                      </span>
-                                    )}
-                                    {item.matchScore && (
-                                      <span className="rounded-full bg-emerald-400/18 px-2 py-0.5 text-[10px] font-extrabold text-emerald-300">
-                                        {item.matchScore}% Match
-                                      </span>
-                                    )}
-                                    <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[#f5c518]">
-                                      <Star className="h-3 w-3 fill-current" />
-                                      {item.rating.toFixed(1)}
-                                    </span>
-                                    <span className="text-[11px] text-white/55">
-                                      {item.releaseYear}
-                                    </span>
-                                  </div>
-
-                                  <h4 className="mt-1 truncate text-sm font-extrabold text-white sm:text-base">
-                                    {item.title}
-                                  </h4>
-
-                                  {pitch && (
-                                    <p className="mt-0.5 text-[11px] font-semibold text-[#f5c518]/90">
-                                      {pitch}
-                                    </p>
-                                  )}
-
-                                  {isHero && item.overview && (
-                                    <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-white/65">
-                                      {item.overview}
-                                    </p>
-                                  )}
-                                </div>
-
-                                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      clearActionTimer();
-                                      stopListening(true);
-                                      stopSpeaking();
-                                      onClose();
-                                      onWatchTrailer(item);
-                                    }}
-                                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-extrabold transition ${
-                                      isHero
-                                        ? "bg-[#f5c518] text-[#09090d] hover:bg-[#ffcf2e]"
-                                        : "bg-white/12 text-white hover:bg-[#f5c518] hover:text-[#09090d]"
-                                    }`}
-                                  >
-                                    <Play className="h-3 w-3 fill-current" />
-                                    <span>{t.hero.watchTrailer}</span>
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      clearActionTimer();
-                                      stopListening(true);
-                                      stopSpeaking();
-                                      onClose();
-                                      onOpenDetail(item);
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded-full bg-white/8 px-3 py-1.5 text-xs font-bold text-white/85 ring-1 ring-white/12 transition hover:bg-white/16"
-                                  >
-                                    <Info className="h-3 w-3" />
-                                    <span>{t.hero.moreInfo}</span>
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => onToggleWatchlist(item)}
-                                    className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold transition ${
-                                      saved
-                                        ? "bg-emerald-400/20 text-emerald-300 ring-1 ring-emerald-400/35"
-                                        : "bg-white/8 text-white/80 ring-1 ring-white/12 hover:bg-white/16"
-                                    }`}
-                                  >
-                                    {saved ? (
-                                      <Check className="h-3 w-3" />
-                                    ) : (
-                                      <Plus className="h-3 w-3" />
-                                    )}
-                                    <span>{saved ? t.hero.inList : t.hero.addToList}</span>
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              ))}
-
-              {orbStatus === "thinking" && (
-                <div className="flex items-start">
-                  <div className="inline-flex items-center gap-2 rounded-2xl rounded-bl-sm bg-white/8 px-4 py-2.5 text-xs font-semibold text-white/75 ring-1 ring-white/10">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#f5c518]" />
-                    <span>{t.voiceAgent.statusThinking}</span>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Bottom Dock: Contextual Quick-Say Chips + Text/Voice Input */}
-            <div className="border-t border-white/10 bg-[#0a0a12]/90 px-4 py-3 sm:px-6">
-              {suggestedReplies.length > 0 && (
-                <div className="no-scrollbar mb-2.5 flex gap-1.5 overflow-x-auto pb-0.5">
-                  {suggestedReplies.map((chip) => (
-                    <button
-                      key={chip}
-                      type="button"
-                      disabled={orbStatus === "thinking"}
-                      onClick={() => void sendUserMessage(chip)}
-                      className="flex-shrink-0 rounded-full bg-white/7 px-3 py-1.5 text-xs font-semibold text-white/85 ring-1 ring-white/12 transition hover:bg-[#f5c518]/20 hover:text-[#f5c518] hover:ring-[#f5c518]/40 disabled:opacity-45"
-                    >
-                      {chip}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void sendUserMessage(inputText);
-                }}
-                className="flex items-center gap-2"
+      {/* Bottom Minimalist Voice / Keyboard Dock */}
+      <footer className="relative z-20 mx-auto w-full max-w-2xl px-4 pb-6 pt-2 sm:pb-8">
+        {/* Subtle Suggested Replies */}
+        {suggestedReplies.length > 0 && status !== "listening" && status !== "thinking" && (
+          <div className="mb-4 flex flex-wrap items-center justify-center gap-2">
+            {suggestedReplies.slice(0, 3).map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                onClick={() => void sendMessage(prompt)}
+                className="rounded-full border border-white/[0.1] bg-white/[0.03] px-3.5 py-1.5 text-[11px] text-white/60 transition hover:border-white/25 hover:bg-white/[0.08] hover:text-white"
               >
-                <input
-                  type="text"
-                  value={inputText}
-                  onChange={(e) => {
-                    clearAutoListenTimer();
-                    setInputText(e.target.value);
-                  }}
-                  disabled={orbStatus === "thinking"}
-                  placeholder={t.voiceAgent.placeholder}
-                  className="min-w-0 flex-1 rounded-full bg-white/8 px-4 py-2.5 text-xs text-white placeholder:text-white/40 ring-1 ring-white/12 transition focus:bg-black/60 focus:outline-none focus:ring-[#f5c518]/70 sm:text-sm"
-                />
-
-                {micSupported && (
-                  <button
-                    type="button"
-                    onClick={handleOrbClick}
-                    disabled={orbStatus === "thinking"}
-                    aria-label={t.voiceAgent.statusListening}
-                    className={`flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full transition ${
-                      orbStatus === "listening"
-                        ? "bg-red-500 text-white shadow-[0_0_20px_rgba(239,68,68,0.55)]"
-                        : "bg-white/10 text-[#f5c518] ring-1 ring-[#f5c518]/35 hover:bg-[#f5c518] hover:text-[#09090d]"
-                    }`}
-                  >
-                    <Mic className="h-4 w-4" />
-                  </button>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={orbStatus === "thinking" || !inputText.trim()}
-                  aria-label={t.voiceAgent.send}
-                  className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-[#f5c518] text-[#09090d] shadow-md shadow-[#f5c518]/30 transition hover:bg-[#ffcf2e] disabled:opacity-40"
-                >
-                  <Send className="h-4 w-4" />
-                </button>
-              </form>
-            </div>
+                {prompt}
+              </button>
+            ))}
           </div>
+        )}
+
+        {/* Expandable Keyboard Input */}
+        {showKeyboard && (
+          <form onSubmit={handleSubmitText} className="mb-4 flex items-center gap-2">
+            <input
+              ref={inputRef}
+              type="text"
+              value={draftInput}
+              onChange={(e) => {
+                if (status === "speaking") cancelSpeech();
+                setDraftInput(e.target.value);
+              }}
+              placeholder={
+                lang === "es"
+                  ? "Describe una trama, actor, director o ánimo..."
+                  : "Describe a plot, actor, director, or mood..."
+              }
+              className="flex-1 rounded-full border border-white/15 bg-white/[0.06] px-4 py-2.5 text-sm text-white placeholder:text-white/35 focus:border-white/35 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={!draftInput.trim() || status === "thinking"}
+              aria-label={lang === "es" ? "Enviar" : "Send"}
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25 disabled:opacity-40"
+            >
+              <Send className="h-4 w-4" />
+            </button>
+          </form>
+        )}
+
+        {/* Discreet Mic + Keyboard Controls */}
+        <div className="flex items-center justify-center gap-4">
+          <button
+            type="button"
+            onClick={() => {
+              setShowKeyboard((prev) => {
+                const next = !prev;
+                if (next) {
+                  setTimeout(() => inputRef.current?.focus(), 60);
+                }
+                return next;
+              });
+            }}
+            aria-label={lang === "es" ? "Mostrar teclado" : "Toggle keyboard"}
+            className={`flex h-11 w-11 items-center justify-center rounded-full border transition ${
+              showKeyboard
+                ? "border-white/30 bg-white/15 text-white"
+                : "border-white/12 bg-white/[0.04] text-white/55 hover:border-white/25 hover:text-white"
+            }`}
+          >
+            <Keyboard className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleWaveOrMicTap}
+            aria-label={statusLabel}
+            className={`relative flex h-14 w-14 items-center justify-center rounded-full border transition ${
+              status === "listening"
+                ? "border-emerald-400/70 bg-emerald-400/15 text-emerald-300 shadow-[0_0_28px_rgba(52,211,153,0.4)]"
+                : status === "speaking"
+                  ? "border-cyan-400/60 bg-cyan-400/15 text-cyan-200 shadow-[0_0_24px_rgba(34,211,238,0.3)]"
+                  : "border-white/20 bg-white/[0.08] text-white hover:border-white/40 hover:bg-white/[0.14]"
+            }`}
+          >
+            {status === "listening" ? (
+              <MicOff className="h-5 w-5" />
+            ) : (
+              <Mic className="h-5 w-5" />
+            )}
+          </button>
+
+          <div className="h-11 w-11" aria-hidden="true" />
         </div>
-      </div>
+      </footer>
     </div>
   );
 }
