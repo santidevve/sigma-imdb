@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { ElevenLabsClient } from "@elevenlabs/elevenlabs-js";
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 import type { LanguageCode } from "@/lib/types";
 
@@ -37,52 +38,72 @@ function sanitizeTtsText(raw: string): string {
     .slice(0, MAX_TEXT_CHARS);
 }
 
+async function streamToBytes(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        total += value.byteLength;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.byteLength;
+  }
+  return out;
+}
+
 async function synthesizeElevenLabs(
   text: string,
+  lang: LanguageCode,
   voiceStyle: VoiceStyle
 ): Promise<Uint8Array | null> {
   const apiKey = process.env.ELEVENLABS_API_KEY?.trim();
   if (!apiKey) return null;
 
-  // Sarah (warm multilingual female) & Adam/Brian (warm multilingual male)
+  // Guaranteed premade voices compatible with all ElevenLabs plans:
+  // Sarah (EXAVITQu4vr4xnSDxMaL) & George (JBFqnCBsd6RMkjVDRZzb)
   const voiceId =
     voiceStyle === "male"
-      ? process.env.ELEVENLABS_VOICE_MALE?.trim() || "nPczCjzI2devNBz1zQrb"
+      ? process.env.ELEVENLABS_VOICE_MALE?.trim() || "JBFqnCBsd6RMkjVDRZzb"
       : process.env.ELEVENLABS_VOICE_FEMALE?.trim() || "EXAVITQu4vr4xnSDxMaL";
 
-  const modelId = process.env.ELEVENLABS_MODEL_ID?.trim() || "eleven_flash_v2_5";
+  const client = new ElevenLabsClient({ apiKey });
+  const preferredModels = [
+    process.env.ELEVENLABS_MODEL_ID?.trim() || "eleven_v4",
+    "eleven_flash_v2_5",
+  ];
 
-  try {
-    const res = await fetch(
-      `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`,
-      {
-        method: "POST",
-        headers: {
-          "xi-api-key": apiKey,
-          "Content-Type": "application/json",
-          Accept: "audio/mpeg",
+  for (const modelId of preferredModels) {
+    try {
+      const audioStream = await client.textToSpeech.convert(voiceId, {
+        text,
+        modelId,
+        languageCode: lang,
+        outputFormat: "mp3_44100_128",
+        voiceSettings: {
+          stability: 0.5,
+          similarityBoost: 0.75,
         },
-        body: JSON.stringify({
-          text,
-          model_id: modelId,
-          voice_settings: {
-            stability: 0.48,
-            similarity_boost: 0.78,
-            style: 0.25,
-            use_speaker_boost: true,
-          },
-        }),
-        signal: AbortSignal.timeout(9000),
-      }
-    );
-
-    if (!res.ok) return null;
-    const buf = await res.arrayBuffer();
-    if (buf.byteLength < 512) return null;
-    return new Uint8Array(buf);
-  } catch {
-    return null;
+      });
+      const bytes = await streamToBytes(audioStream);
+      if (bytes.byteLength >= 512) return bytes;
+    } catch {
+      // Try next model in fallback chain
+    }
   }
+
+  return null;
 }
 
 async function synthesizeOpenAi(
@@ -200,7 +221,7 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  let bytes = await synthesizeElevenLabs(text, voiceStyle);
+  let bytes = await synthesizeElevenLabs(text, lang, voiceStyle);
   let provider = "elevenlabs";
 
   if (!bytes) {
