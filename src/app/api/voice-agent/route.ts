@@ -182,10 +182,21 @@ Return strict JSON: {"reply": string, "spokenText": string, "suggestedReplies": 
   }
 }
 
+const MAX_VOICE_PAYLOAD_BYTES = 32_768;
+
 export async function POST(request: NextRequest) {
+  const contentLength = Number(request.headers.get("content-length") || "0");
+  if (Number.isFinite(contentLength) && contentLength > MAX_VOICE_PAYLOAD_BYTES) {
+    return NextResponse.json({ error: "Payload too large" }, { status: 413 });
+  }
+
   let body: Partial<VoiceAgentRequest> = {};
   try {
-    body = (await request.json()) as Partial<VoiceAgentRequest>;
+    const rawText = await request.text();
+    if (rawText.length > MAX_VOICE_PAYLOAD_BYTES) {
+      return NextResponse.json({ error: "Payload too large" }, { status: 413 });
+    }
+    body = rawText ? (JSON.parse(rawText) as Partial<VoiceAgentRequest>) : {};
   } catch {
     body = {};
   }
@@ -206,20 +217,37 @@ export async function POST(request: NextRequest) {
     : [];
 
   const profile: VoiceAgentProfileContext = {
-    displayName: typeof body.profile?.displayName === "string" ? body.profile.displayName : "",
+    displayName:
+      typeof body.profile?.displayName === "string"
+        ? body.profile.displayName.slice(0, 60)
+        : "",
     mood: isValidMoodId(body.profile?.mood) ? body.profile.mood : "mindbender",
-    traits: Array.isArray(body.profile?.traits) ? body.profile.traits : [],
+    traits: Array.isArray(body.profile?.traits) ? body.profile.traits.slice(0, 5) : [],
     favoriteTitles: Array.isArray(body.profile?.favoriteTitles)
-      ? body.profile.favoriteTitles
+      ? body.profile.favoriteTitles.slice(0, 10)
       : [],
-    watchedKeys: Array.isArray(body.profile?.watchedKeys) ? body.profile.watchedKeys : [],
+    watchedKeys: Array.isArray(body.profile?.watchedKeys)
+      ? body.profile.watchedKeys
+          .filter((k): k is string => typeof k === "string" && k.length <= 32)
+          .slice(0, 200)
+      : [],
   };
 
   const prevConstraints = body.constraints
     ? sanitizeConstraints(body.constraints)
     : createInitialConstraints(null);
   const currentPicks: CatalogItem[] = Array.isArray(body.currentPicks)
-    ? body.currentPicks.slice(0, 6)
+    ? body.currentPicks
+        .filter(
+          (item): item is CatalogItem =>
+            Boolean(item) &&
+            typeof item.id === "number" &&
+            Number.isInteger(item.id) &&
+            item.id > 0 &&
+            (item.mediaType === "movie" || item.mediaType === "tv") &&
+            typeof item.title === "string"
+        )
+        .slice(0, 6)
     : [];
 
   // Primary engine: Vercel AI SDK + AI Gateway (OIDC) with real TMDB Tool Calling & voice UI actions
