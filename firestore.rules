@@ -64,8 +64,8 @@ rules_version = '2';
 //
 // Subcollection: friendQuizzes/{quizId}/attempts/{attemptId}
 // Document ID: {attemptId} (8..64 chars, must match data.id)
-// Access Pattern: Public read & validated create when parent quiz exists
-//                 (allows friends without login to play and post to leaderboard);
+// Access Pattern: Public read when parent quiz exists; authenticated (including
+//                 Firebase Anonymous Auth) validated create when parent quiz exists;
 //                 updates forbidden (immutable attempts); quiz owner may delete.
 // Fields (all required; unknown fields denied):
 //   - id: string (required, 8..64 chars, == attemptId)
@@ -73,7 +73,7 @@ rules_version = '2';
 //   - friendName: string (required, 1..50 chars)
 //   - score: int (required, 0..5, <= total)
 //   - total: int (required, 3..5)
-//   - percentage: int (required, 0..100)
+//   - percentage: int (required, 0..100, == math.round((score * 100.0) / total))
 //   - createdAt: number (required, >= 0)
 //
 // Collection: pushSubscriptions
@@ -345,6 +345,15 @@ service cloud.firestore {
         isValidNonNegativeNumber(data.updatedAt);
     }
 
+    function isValidQuizOption(opt) {
+      return opt is map &&
+        opt.keys().hasOnly(['label', 'sublabel', 'posterUrl']) &&
+        opt.keys().hasAll(['label']) &&
+        isValidString(opt.label, 1, 120) &&
+        isValidOptionalString(opt, 'sublabel', 0, 120) &&
+        isValidOptionalString(opt, 'posterUrl', 0, 1000);
+    }
+
     function isValidQuizQuestion(q) {
       return q is map &&
         q.keys().hasOnly(['id', 'kind', 'prompt', 'options', 'correctIndex']) &&
@@ -353,7 +362,10 @@ service cloud.firestore {
         q.kind in ['archetype', 'mood', 'favorite', 'trait', 'genre'] &&
         q.prompt is string && q.prompt.size() >= 1 && q.prompt.size() <= 200 &&
         q.options is list && q.options.size() >= 2 && q.options.size() <= 4 &&
-        q.options[0] is map && q.options[0].label is string &&
+        isValidQuizOption(q.options[0]) &&
+        isValidQuizOption(q.options[1]) &&
+        (q.options.size() < 3 || isValidQuizOption(q.options[2])) &&
+        (q.options.size() < 4 || isValidQuizOption(q.options[3])) &&
         q.correctIndex is int && q.correctIndex >= 0 && q.correctIndex < q.options.size();
     }
 
@@ -410,6 +422,7 @@ service cloud.firestore {
         data.total is int && data.total >= 3 && data.total <= 5 &&
         data.score is int && data.score >= 0 && data.score <= data.total &&
         data.percentage is int && data.percentage >= 0 && data.percentage <= 100 &&
+        data.percentage == math.round((data.score * 100.0) / data.total) &&
         isValidNonNegativeNumber(data.createdAt);
     }
 
@@ -605,8 +618,9 @@ service cloud.firestore {
         // Anyone playing or viewing the quiz may read the leaderboard if the parent quiz exists.
         allow read: if exists(/databases/$(database)/documents/friendQuizzes/$(quizId));
 
-        // Friends may submit a single validated attempt without login when the parent quiz exists.
-        allow create: if exists(/databases/$(database)/documents/friendQuizzes/$(quizId)) &&
+        // Authenticated friends (including Firebase Anonymous Auth) may submit a single validated attempt when the parent quiz exists.
+        allow create: if isAuthenticated() &&
+          exists(/databases/$(database)/documents/friendQuizzes/$(quizId)) &&
           request.resource.data.id == attemptId &&
           request.resource.data.quizId == quizId &&
           isValidFriendQuizAttempt(request.resource.data);

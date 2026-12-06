@@ -650,6 +650,9 @@ export async function submitFriendQuizAttempt(
 
   const fb = ensureFirebase();
   if (fb) {
+    if (!fb.auth.currentUser) {
+      await signInAnonymously(fb.auth);
+    }
     await setDoc(doc(fb.db, "friendQuizzes", quizId, "attempts", id), attempt);
   }
   return attempt;
